@@ -1,0 +1,20 @@
+{
+  "schemaVersion": 1,
+  "id": "flawzer",
+  "version": "${version}",
+  "name": "Flawzer Addons",
+  "description": "Hypixel SkyBlock helpers: info HUD, jump rings and auto Bonzo.",
+  "authors": ["Flawzer"],
+  "license": "All-Rights-Reserved",
+  "environment": "*",
+  "entrypoints": {
+    "main": ["dev.flawzer.addons.FlawzerCommon"],
+    "client": ["dev.flawzer.addons.FlawzerAddons"]
+  },
+  "depends": {
+    "fabricloader": ">=0.17.0",
+    "minecraft": "${minecraft_range}",
+    "java": ">=${java_version}",
+    "fabric-api": "*"
+  }
+}
