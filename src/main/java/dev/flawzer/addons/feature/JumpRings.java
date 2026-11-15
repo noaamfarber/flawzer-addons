@@ -5,15 +5,16 @@ import dev.flawzer.addons.config.FlawzerConfig;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.player.LocalPlayer;
-import net.minecraft.core.particles.ParticleOptions;
-import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.gizmos.Gizmos;
+import net.minecraft.util.Mth;
+import net.minecraft.world.phys.Vec3;
 
 public final class JumpRings {
     public static final String JUMP = "jump";
     public static final String BONZO = "bonzo";
-    private static final double DRAW_DISTANCE = 32.0;
-    private static final double Y_TOLERANCE = 1.5;
-    private static int ticks;
+    /** Rings are drawn this far above where they were placed, so they sit on the ground rather than in it. */
+    private static final double RING_LIFT = 0.05;
+    private static final float LINE_WIDTH = 2.5f;
     /** True while the jump key is held down by us (for one tick), not by the player. */
     private static boolean pressedJump;
 
@@ -30,11 +31,6 @@ public final class JumpRings {
         FlawzerConfig c = FlawzerConfig.INSTANCE;
         LocalPlayer p = mc.player;
         if (p != null && mc.level != null) {
-            ticks++;
-            if (c.showRings && ticks % 5 == 0) {
-                drawRings(mc, p);
-            }
-
             boolean screenOpen = Compat.screen(mc) != null;
             // Predict next tick's position from how far the player actually moved last tick. getDeltaMovement() is
             // the velocity after friction (about half the real step on the ground), so with it the edge could fall
@@ -54,7 +50,7 @@ public final class JumpRings {
                     double aheadZ = p.getZ() + (p.getZ() - p.zo) * lead;
                     double ahead = r.horizontalDistance(aheadX, aheadZ);
                     boolean in = yOk && (now < r.radius || ahead < r.radius);
-                    if (in && !r.inside && c.bonzoRings && !screenOpen) {
+                    if (in && !r.inside && c.autoBonzo && c.bonzoRings && !screenOpen) {
                         AutoBonzo.trigger(p, r.yaw, r.pitch);
                     }
 
@@ -83,34 +79,51 @@ public final class JumpRings {
         }
     }
 
-    private static void drawRings(Minecraft mc, LocalPlayer p) {
+    /**
+     * END_CLIENT_TICK: every ring as a line on the ground, jump rings and bonzo rings in their colours, at any distance
+     * and through blocks. Lines rather than particles, so they show with particles turned off. A bonzo ring also gets an
+     * arrow from its centre in the direction it shoots.
+     */
+    public static void renderTick(Minecraft mc) {
         FlawzerConfig c = FlawzerConfig.INSTANCE;
-
+        if (!c.showRings || mc.level == null || mc.player == null) {
+            return;
+        }
         for (JumpRings.Ring r : c.rings) {
-            if ((r.isBonzo() ? c.bonzoRings : c.jumpRings) && !(p.distanceToSqr(r.x, r.y, r.z) > 1024.0)) {
-                ParticleOptions particle = r.isBonzo() ? ParticleTypes.FLAME : ParticleTypes.ELECTRIC_SPARK;
-                int points = Math.max(12, (int)(r.radius * 8.0));
-
-                for (int i = 0; i < points; i++) {
-                    double a = (Math.PI * 2) * i / points;
-                    mc.level.addParticle(particle, r.x + Math.cos(a) * r.radius, r.y + 0.1, r.z + Math.sin(a) * r.radius, 0.0, 0.0, 0.0);
+            int argb = 0xFF000000 | (r.isBonzo() ? c.bonzoRingColor : c.jumpRingColor);
+            double y = r.y + RING_LIFT;
+            int points = Mth.clamp((int) (r.radius * 12.0), 24, 96);
+            Vec3 previous = null;
+            for (int i = 0; i <= points; i++) {
+                double a = (Math.PI * 2) * i / points;
+                Vec3 point = new Vec3(r.x + Math.cos(a) * r.radius, y, r.z + Math.sin(a) * r.radius);
+                if (previous != null) {
+                    line(previous, point, argb);
                 }
-
-                if (r.isBonzo()) {
-                    drawArrow(mc, r);
-                }
+                previous = point;
+            }
+            if (r.isBonzo()) {
+                drawArrow(r, y, argb);
             }
         }
     }
 
-    private static void drawArrow(Minecraft mc, JumpRings.Ring r) {
+    private static void drawArrow(JumpRings.Ring r, double y, int argb) {
         double rad = Math.toRadians(r.yaw);
         double dx = -Math.sin(rad);
         double dz = Math.cos(rad);
-
-        for (double d = 0.0; d <= r.radius; d += 0.25) {
-            mc.level.addParticle(ParticleTypes.FLAME, r.x + dx * d, r.y + 0.1, r.z + dz * d, 0.0, 0.0, 0.0);
+        Vec3 centre = new Vec3(r.x, y, r.z);
+        Vec3 tip = centre.add(dx * r.radius, 0.0, dz * r.radius);
+        line(centre, tip, argb);
+        double head = Math.min(0.6, r.radius * 0.4);
+        for (int side = -1; side <= 1; side += 2) {
+            double a = rad + side * Math.toRadians(150.0);
+            line(tip, tip.add(-Math.sin(a) * head, 0.0, Math.cos(a) * head), argb);
         }
+    }
+
+    private static void line(Vec3 from, Vec3 to, int argb) {
+        Gizmos.line(from, to, argb, LINE_WIDTH).setAlwaysOnTop();
     }
 
     public static int nearest(LocalPlayer p) {

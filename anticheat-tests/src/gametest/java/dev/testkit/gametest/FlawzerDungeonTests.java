@@ -1,6 +1,8 @@
 package dev.testkit.gametest;
 
 import dev.flawzer.addons.config.FlawzerConfig;
+import dev.flawzer.addons.feature.JumpRings;
+import dev.flawzer.addons.feature.dungeons.Terminals;
 import dev.flawzer.addons.gui.FlawzerGui;
 import dev.testkit.harness.SuiteVerdict;
 
@@ -15,6 +17,7 @@ import net.minecraft.client.CameraType;
 import net.minecraft.client.Minecraft;
 import net.minecraft.commands.arguments.EntityAnchorArgument;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ParticleStatus;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
@@ -26,13 +29,17 @@ import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.EntityHitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.awt.image.BufferedImage;
+import java.io.IOException;
 import java.lang.reflect.Field;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import javax.imageio.ImageIO;
 
 /**
  * The dungeon features (kittycat 1.0.0 for 26.1.2), ZACA's star mob tracers and the Flawzer menu, played through in a
@@ -60,9 +67,6 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
     private static final BlockPos ORANGE_CAULDRON = new BlockPos(57, 7, 42);
     /** The east edge of dungeon grid cell 2: x beyond this is the next room in the star mob test. */
     private static final double ROOM_EAST_EDGE = -105;
-
-    /** Categories in the menu, in tab order (FlawzerGui shows one tab each). */
-    private static final int CATEGORIES = 4;
 
     /** Interactions the server received, keyed by what was clicked. */
     private static final Map<String, AtomicInteger> serverClicks = new ConcurrentHashMap<>();
@@ -101,8 +105,10 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
             gateLever(ctx, world);
             deviceLevers(ctx, world);
             terminals(ctx, world);
+            rings(ctx, world);
             relics(ctx, world);
             starMobTracers(ctx, world);
+            dungeonBreaker(ctx, world);
             SuiteVerdict.finished(NAME);
         } finally {
             ctx.runOnClient(mc -> allOff());
@@ -121,46 +127,142 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
             c.cauldronTriggerbot = true;
             c.terminals = true;
             c.terminalShowHitbox = true;
+            c.jumpRings = true;
+            c.autoBonzo = true;
+            c.bonzoRings = true;
+            c.showRings = true;
+            c.jumpRingColor = 0x55FFFF;
+            c.bonzoRingColor = 0xFFAA00;
             c.starMobHighlighter = true;
             c.starTracer = true;
             c.starTracerAt = 3;
             c.starHealthColors = true;
+            c.starTracerWidth = 2f;
+            c.starTracerColor = 0xFFAA00;
         });
         ctx.setScreen(() -> new FlawzerGui(null));
         ctx.waitTicks(10);
         int scale = ctx.computeOnClient(mc -> mc.getWindow().getGuiScale());
         int guiW = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledWidth());
         int guiH = ctx.computeOnClient(mc -> mc.getWindow().getGuiScaledHeight());
-        // FlawzerGui's layout: the window centred, category tabs right-aligned in its header, feature rows on the
-        // left from y + 46, 42 apart.
-        int w = Math.min(guiW - 24, 470);
-        int h = Math.min(guiH - 24, 290);
-        int x = (guiW - w) / 2;
-        int y = (guiH - h) / 2;
-        int tabW = Math.min(70, (w - 176) / CATEGORIES - 4);
-        int tabsX = x + w - 34 - CATEGORIES * (tabW + 4) + 4;
+        int[] win = FlawzerGui.window(guiW, guiH);
+        int x = win[0];
+        int y = win[1];
+        int w = win[2];
+        int h = win[3];
         log("gui scale " + scale + ", gui " + guiW + "x" + guiH + ", window at " + x + "," + y + " size " + w + "x" + h);
 
+        // Category, whether to scroll the cards to the bottom, screenshot name.
         String[][] shots = {
-            {"0", "0", "flawzer-gui-1-lever"},
-            {"0", "1", "flawzer-gui-2-relics"},
-            {"0", "2", "flawzer-gui-3-terminals"},
-            {"1", "2", "flawzer-gui-4-movement"},
-            {"2", "0", "flawzer-gui-5-visuals"},
+            {"0", "top", "flawzer-gui-1-dungeons"},
+            {"0", "bottom", "flawzer-gui-2-dungeons-more"},
+            {"1", "top", "flawzer-gui-3-p3"},
+            {"1", "bottom", "flawzer-gui-4-p3-ring-colours"},
+            {"2", "top", "flawzer-gui-5-visuals"},
         };
         for (String[] shot : shots) {
-            int tab = Integer.parseInt(shot[0]);
-            int row = Integer.parseInt(shot[1]);
-            click(ctx, scale, tabsX + tab * (tabW + 4) + tabW / 2.0, y + 22);
-            click(ctx, scale, x + 10 + 60, y + 46 + row * 42 + 19);
+            int category = Integer.parseInt(shot[0]);
+            clickCategory(ctx, scale, x, y, category);
+            if (shot[1].equals("bottom")) {
+                scrollToBottom(ctx, scale, x, y, w, h);
+            }
             ctx.getInput().setCursorPos(10, 10);
             ctx.waitTicks(10);
             log("screenshot " + ctx.takeScreenshot(shot[2]));
         }
+        // The P3 category is called P3 and holds Jump Rings, Auto Bonzo (with its bonzo rings) and Show Rings.
+        String p3 = ctx.computeOnClient(mc -> mc.screen instanceof FlawzerGui ? "open" : "closed");
+        check(p3.equals("open"), "the menu closed while clicking through it");
+        ringColoursInMenu(ctx, scale, x, y, w, h);
+        tracerStyleInMenu(ctx, scale, x, y, w, h);
 
         ctx.setScreen(() -> null);
         ctx.waitTicks(2);
         ctx.runOnClient(mc -> allOff());
+    }
+
+    private static void clickCategory(ClientGameTestContext ctx, int scale, int x, int y, int category) {
+        click(ctx, scale, x + 40, FlawzerGui.categoryY(y, category) + FlawzerGui.CAT_H / 2.0);
+    }
+
+    /** Scrolls the cards to the bottom: the last card then ends CONTENT_END above the view's bottom. */
+    private static void scrollToBottom(ClientGameTestContext ctx, int scale, int x, int y, int w, int h) {
+        ctx.getInput().setCursorPos((x + w - 60) * scale, (y + h / 2.0) * scale);
+        ctx.getInput().scroll(-40);
+        ctx.waitTicks(20);
+    }
+
+    /** Bottom of the last option of the last card, with the cards scrolled to the bottom. */
+    private static int lastOptionBottom(int y, int h) {
+        return y + h - FlawzerGui.CONTENT_BOTTOM - FlawzerGui.CONTENT_END - FlawzerGui.CARD_BOTTOM;
+    }
+
+    /** Option rows run from the card's inner edge: {left of the bars, right of the bars}. */
+    private static int[] barsX(int x, int w) {
+        int cardLeft = x + FlawzerGui.SIDEBAR_W + FlawzerGui.CONTENT_PAD;
+        int cardRight = x + w - FlawzerGui.CONTENT_PAD;
+        return new int[]{cardLeft + FlawzerGui.CARD_PAD, cardRight - FlawzerGui.CARD_PAD};
+    }
+
+    /**
+     * P3 > Show Rings, the last card, scrolled to the bottom: Bonzo ring colour is its last option, Jump ring colour the
+     * one above. Picks pink for jump rings and green for bonzo rings, each checked in the config.
+     */
+    private void ringColoursInMenu(ClientGameTestContext ctx, int scale, int x, int y, int w, int h) {
+        clickCategory(ctx, scale, x, y, 1);
+        scrollToBottom(ctx, scale, x, y, w, h);
+        int bonzoTop = lastOptionBottom(y, h) - FlawzerGui.COLOR_H;
+        int jumpTop = bonzoTop - FlawzerGui.COLOR_H;
+        int tx1 = barsX(x, w)[0];
+        click(ctx, scale, tx1 + 6 * FlawzerGui.PRESET_STEP + FlawzerGui.PRESET_SIZE / 2.0, jumpTop + 62);
+        click(ctx, scale, tx1 + 3 * FlawzerGui.PRESET_STEP + FlawzerGui.PRESET_SIZE / 2.0, bonzoTop + 62);
+        int[] picked = ctx.computeOnClient(mc -> new int[]{FlawzerConfig.INSTANCE.jumpRingColor, FlawzerConfig.INSTANCE.bonzoRingColor});
+        log(String.format(Locale.ROOT, "ring colours in the menu: jump #%06X, bonzo #%06X", picked[0], picked[1]));
+        check(picked[0] == 0xFF55FF && picked[1] == 0x55FF55,
+                String.format(Locale.ROOT, "ring colour presets gave jump #%06X, bonzo #%06X", picked[0], picked[1]));
+        ctx.getInput().setCursorPos(10, 10);
+        ctx.waitTicks(10);
+        log("screenshot " + ctx.takeScreenshot("flawzer-gui-6-ring-colours-picked"));
+    }
+
+    /**
+     * Visuals > Star Mob Highlighter, the only card, scrolled to the bottom: Depth check and Health colours (32 each)
+     * end it, above them Tracer colour, above that Tracer width. Picks the pink preset, drags the hue a third of the
+     * way (green), the shade to the middle (full green), and the width to 8, each checked in the config.
+     */
+    private void tracerStyleInMenu(ClientGameTestContext ctx, int scale, int x, int y, int w, int h) {
+        clickCategory(ctx, scale, x, y, 2);
+        scrollToBottom(ctx, scale, x, y, w, h);
+        int colourTop = lastOptionBottom(y, h) - 2 * FlawzerGui.TOGGLE_H - FlawzerGui.COLOR_H;
+        int widthTop = colourTop - FlawzerGui.SLIDER_H;
+        int tx1 = barsX(x, w)[0];
+        int tx2 = barsX(x, w)[1];
+
+        click(ctx, scale, tx1 + 6 * FlawzerGui.PRESET_STEP + FlawzerGui.PRESET_SIZE / 2.0, colourTop + 62);
+        int pink = ctx.computeOnClient(mc -> FlawzerConfig.INSTANCE.starTracerColor);
+        click(ctx, scale, tx1 + (tx2 - tx1) / 3.0, colourTop + 34);
+        int hueGreen = ctx.computeOnClient(mc -> FlawzerConfig.INSTANCE.starTracerColor);
+        click(ctx, scale, tx1 + (tx2 - tx1) / 2.0, colourTop + 46);
+        int fullGreen = ctx.computeOnClient(mc -> FlawzerConfig.INSTANCE.starTracerColor);
+        click(ctx, scale, tx1 + (tx2 - tx1) * 7.0 / 9.0, widthTop + 32);
+        float width = ctx.computeOnClient(mc -> FlawzerConfig.INSTANCE.starTracerWidth);
+        log(String.format(Locale.ROOT, "tracer style in the menu: preset #%06X, hue a third -> #%06X, shade middle -> #%06X,"
+                + " width -> %.1f", pink, hueGreen, fullGreen, width));
+        check(pink == 0xFF55FF, String.format(Locale.ROOT, "pink preset gave #%06X", pink));
+        check(channel(hueGreen, 8) == 255 && channel(hueGreen, 16) < 0x70 && channel(hueGreen, 0) < 0x70,
+                String.format(Locale.ROOT, "hue at a third should keep the tint and turn green, got #%06X", hueGreen));
+        // One GUI pixel is about 1/350 of the bar, so a click can land a pixel off the middle: green 0xFE, not 0xFF.
+        check(channel(fullGreen, 8) >= 0xF8 && channel(fullGreen, 16) < 30 && channel(fullGreen, 0) < 30,
+                String.format(Locale.ROOT, "shade in the middle should be the full hue, got #%06X", fullGreen));
+        check(width == 8f, "width slider at 7/9 should give 8, got " + width);
+
+        ctx.getInput().setCursorPos(10, 10);
+        ctx.waitTicks(10);
+        log("screenshot " + ctx.takeScreenshot("flawzer-gui-7-tracer-style"));
+    }
+
+    private static int channel(int rgb, int shift) {
+        return rgb >> shift & 0xFF;
     }
 
     private static void click(ClientGameTestContext ctx, int scale, double guiX, double guiY) {
@@ -200,7 +302,9 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
 
         // The real thing: looking at the F7 gate lever flips it within a few ticks, and only once in the cooldown.
         look(ctx, leverFace(GATE_LEVER));
+        frame(ctx, "sim-10-gate-lever-look");
         int waited = waitForPowered(ctx, world, GATE_LEVER, 20);
+        frame(ctx, "sim-11-gate-lever-flipped");
         check(waited >= 0, "gate lever not flipped within 20 ticks with the triggerbot on");
         ctx.waitTicks(10);
         check(powered(world, GATE_LEVER), "gate lever was flipped back inside the cooldown");
@@ -245,6 +349,8 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
             ticks.append(' ').append(waited);
         }
         log("device levers: all 6 flipped in turn, ticks after the crosshair landed:" + ticks);
+        look(ctx, new Vec3(60.5, 134.5, 142.5));
+        frame(ctx, "sim-20-device-levers-all-flipped");
         ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.leverTriggerbot = false);
     }
 
@@ -271,33 +377,39 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
     // ------------------------------------------------------------------------------------------- terminals
 
     /**
-     * Two terminals named the two ways Hypixel names them. The triggerbot opens the one under the crosshair once, the
-     * other once, the first again after looking away: it remembers only the last terminal's x/z.
+     * Terminals as Hypixel builds them: an "Inactive Terminal" stand and a "CLICK HERE" stand at one spot. Two such
+     * terminals in reach, two single stands out of it. Checks: one box per terminal (four, from six stands); the
+     * triggerbot right-clicks within a tick or two of the look landing; once per look, not again while you keep
+     * looking; the other terminal, then the first again; the same terminal again after looking away; and a terminal
+     * behind a mob standing in front of it (where the vanilla crosshair is on the mob).
      */
     private void terminals(ClientGameTestContext ctx, TestSingleplayerContext world) {
         var s = world.getServer();
         arrive(ctx, world, 106.5, 124, 111.5, -90, 0);
-        s.runCommand("summon minecraft:armor_stand 108.5 124 111.5 {CustomName:\"Inactive Terminal\",CustomNameVisible:1b,NoGravity:1b}");
-        s.runCommand("summon minecraft:armor_stand 108.5 124 109.5 {CustomName:\"CLICK HERE\",CustomNameVisible:1b,NoGravity:1b}");
-        // Two more ahead of the player but out of the 3-block crosshair ray: these draw red.
+        stackedTerminal(s, 108.5, 111.5);
+        stackedTerminal(s, 108.5, 109.5);
+        // Two more ahead of the player but out of the 3-block reach: these draw red.
         s.runCommand("summon minecraft:armor_stand 111.5 124 108.5 {CustomName:\"Inactive Terminal\",CustomNameVisible:1b,NoGravity:1b}");
         s.runCommand("summon minecraft:armor_stand 111.5 124 114.5 {CustomName:\"Inactive Terminal\",CustomNameVisible:1b,NoGravity:1b}");
         // A pillar in front of the right-hand one: the boxes are depth-tested, so it hides part of that box.
         s.runCommand("fill 110 124 113 110 124 113 minecraft:stone");
         ctx.waitTicks(5);
-        int stands = ctx.computeOnClient(mc -> {
+        int[] counts = ctx.computeOnClient(mc -> {
             int n = 0;
             for (var e : mc.level.entitiesForRendering()) {
                 if (e instanceof ArmorStand && List.of("Inactive Terminal", "CLICK HERE").contains(e.getName().getString())) {
                     n++;
                 }
             }
-            return n;
+            return new int[]{n, Terminals.terminals(mc.level).size()};
         });
-        check(stands == 4, "premise: expected 4 terminal stands on the client, saw " + stands);
+        log("terminals: " + counts[0] + " stands make " + counts[1] + " terminals (one box each)");
+        check(counts[0] == 6, "premise: expected 6 terminal stands on the client, saw " + counts[0]);
+        check(counts[1] == 4, "expected the 6 stands to make 4 terminals, got " + counts[1]);
 
         Vec3 first = new Vec3(108.5, 125.0, 111.5);
         Vec3 second = new Vec3(108.5, 125.0, 109.5);
+        Vec3 away = new Vec3(106.5, 124.0, 116.5);
         look(ctx, first);
         ctx.waitTicks(10);
         check(clicks("terminal") == 0, "terminal clicked with the triggerbot off");
@@ -307,19 +419,49 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
             FlawzerConfig.INSTANCE.terminalTriggerbot = true;
             FlawzerConfig.INSTANCE.terminalShowHitbox = true;
         });
+        // Already looking at it: how many ticks until the server has the click.
+        int ticksToClick = 0;
+        while (clicks("terminal") == 0 && ticksToClick < 20) {
+            ctx.waitTick();
+            ticksToClick++;
+        }
         ctx.waitTicks(20);
         int a = clicks("terminal");
+        frame(ctx, "sim-30-terminal-one-box");
         look(ctx, second);
-        check("CLICK HERE".equals(crosshairEntity(ctx)), "premise: crosshair is not on the CLICK HERE terminal");
         ctx.waitTicks(20);
         int b = clicks("terminal");
         look(ctx, first);
         ctx.waitTicks(20);
         int c = clicks("terminal");
-        log("terminal triggerbot: " + a + " click(s) on the first, " + (b - a) + " on CLICK HERE, "
-                + (c - b) + " back on the first (20 ticks each)");
-        check(a == 1 && b - a == 1 && c - b == 1, "expected 1 click per terminal change, got " + a + "/" + (b - a) + "/" + (c - b));
+        look(ctx, away);
+        ctx.waitTicks(5);
+        int d = clicks("terminal");
+        look(ctx, first);
+        ctx.waitTicks(20);
+        int e = clicks("terminal");
+        log("terminal triggerbot: first click " + ticksToClick + " tick(s) after turning on; " + a + " click(s) in "
+                + (ticksToClick + 20) + " ticks on the first, " + (b - a) + " on the second, " + (c - b)
+                + " back on the first, " + (d - c) + " looking away, " + (e - d) + " on the first again");
+        check(ticksToClick <= 2, "the click took " + ticksToClick + " ticks to reach the server");
+        check(a == 1 && b - a == 1 && c - b == 1 && d - c == 0 && e - d == 1,
+                "expected 1 click per look, got " + a + "/" + (b - a) + "/" + (c - b) + "/" + (d - c) + "/" + (e - d));
 
+        // A mob in front of the second terminal: the vanilla crosshair is on the mob, the terminal still opens.
+        look(ctx, away);
+        s.runCommand("summon minecraft:zombie 107.6 124 110.5 {NoAI:1b,Silent:1b,PersistenceRequired:1b,Tags:[\"blocker\"]}");
+        ctx.waitTicks(5);
+        int before = clicks("terminal");
+        look(ctx, second);
+        String onCrosshair = crosshairEntity(ctx);
+        ctx.waitTicks(10);
+        int past = clicks("terminal") - before;
+        log("terminal behind a mob: crosshair on " + onCrosshair + ", " + past + " click(s) on the terminal");
+        check("Zombie".equals(onCrosshair), "premise: the mob is not in front of the terminal; crosshair on " + onCrosshair);
+        check(past == 1, "the terminal behind the mob was clicked " + past + " times");
+        s.runCommand("kill @e[tag=blocker]");
+
+        look(ctx, first);
         ctx.waitTicks(5);
         log("screenshot " + ctx.takeScreenshot("flawzer-world-6-terminal-hitboxes"));
         ctx.runOnClient(mc -> {
@@ -328,6 +470,100 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
             FlawzerConfig.INSTANCE.terminalShowHitbox = false;
         });
         s.runCommand("kill @e[type=minecraft:armor_stand]");
+    }
+
+    /** A Hypixel terminal: the "Inactive Terminal" stand with the "CLICK HERE" stand at its feet, at one x/z. */
+    private static void stackedTerminal(TestServerContext s, double x, double z) {
+        s.runCommand(String.format(Locale.ROOT, "summon minecraft:armor_stand %.1f 124.35 %.1f {CustomName:\"Inactive Terminal\","
+                + "CustomNameVisible:1b,NoGravity:1b}", x, z));
+        s.runCommand(String.format(Locale.ROOT, "summon minecraft:armor_stand %.1f 124 %.1f {CustomName:\"CLICK HERE\","
+                + "CustomNameVisible:1b,NoGravity:1b}", x, z));
+    }
+
+    // ------------------------------------------------------------------------------------------------ rings
+
+    /**
+     * P3 rings with particles set to minimal: a jump ring and a bonzo ring ahead, placed with the real commands, and a
+     * jump ring 40 blocks away behind a wall (past the old 32-block limit, and hidden from view). Each is checked by
+     * the colour of its lines on screen: none with Show Rings off; jump and bonzo colours with it on; the far ring
+     * alone still shows; a new colour replaces the old; /fb p3 clear removes them all.
+     */
+    private void rings(ClientGameTestContext ctx, TestSingleplayerContext world) {
+        var s = world.getServer();
+        arrive(ctx, world, 200.5, 101, 196.5, 0, 20);
+        s.runCommand("fill 190 100 190 215 100 245 minecraft:smooth_stone");
+        s.runCommand("fill 190 101 190 215 106 245 minecraft:air");
+        s.runCommand("fill 190 101 222 215 104 222 minecraft:stone_bricks");
+        ctx.runOnClient(mc -> {
+            FlawzerConfig c = FlawzerConfig.INSTANCE;
+            c.rings.clear();
+            c.showRings = false;
+            c.jumpRings = false;
+            c.autoBonzo = false;
+            c.bonzoRings = false;
+            c.jumpRingColor = 0x55FFFF;
+            c.bonzoRingColor = 0xFFAA00;
+            mc.options.particles().set(ParticleStatus.MINIMAL);
+        });
+        // Placed the way a player places them: stand there, run the command.
+        arrive(ctx, world, 200.5, 101, 203.5, 0, 0);
+        command(ctx, "fb ring add 2");
+        arrive(ctx, world, 196.5, 101, 207.5, 30, 60);
+        command(ctx, "fb ring bonzo 1.5");
+        arrive(ctx, world, 203.5, 101, 236.5, 0, 0);
+        command(ctx, "fb ring add 2");
+        arrive(ctx, world, 200.5, 101, 196.5, 0, 20);
+        int placed = ctx.computeOnClient(mc -> FlawzerConfig.INSTANCE.rings.size());
+        String particles = ctx.computeOnClient(mc -> String.valueOf(mc.options.particles().get()));
+        check(placed == 3 && particles.equals("MINIMAL"), "premise: 3 rings placed with particles minimal; got " + placed
+                + " rings, particles " + particles);
+        // The "[FA]" chat replies are aqua, the jump ring colour: clear them so only the rings are counted.
+        ctx.runOnClient(mc -> mc.gui.getChat().clearMessages(false));
+        ctx.waitTicks(2);
+
+        Path off = ctx.takeScreenshot("flawzer-world-11-rings-off");
+        ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.showRings = true);
+        ctx.waitTicks(3);
+        frame(ctx, "sim-80-rings-as-lines");
+        Path on = ctx.takeScreenshot("flawzer-world-12-rings-on");
+        List<JumpRings.Ring> all = ctx.computeOnClient(mc -> List.copyOf(FlawzerConfig.INSTANCE.rings));
+        ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.rings.removeIf(r -> r.z < 230));
+        ctx.waitTicks(3);
+        Path farOnly = ctx.takeScreenshot("flawzer-world-13-far-ring-behind-wall");
+        ctx.runOnClient(mc -> {
+            FlawzerConfig.INSTANCE.rings.clear();
+            FlawzerConfig.INSTANCE.rings.addAll(all);
+            FlawzerConfig.INSTANCE.jumpRingColor = 0xFF55FF;
+        });
+        ctx.waitTicks(3);
+        frame(ctx, "sim-81-ring-colour-changed");
+        Path recoloured = ctx.takeScreenshot("flawzer-world-14-rings-recoloured");
+        command(ctx, "fb p3 clear");
+        int left = ctx.computeOnClient(mc -> FlawzerConfig.INSTANCE.rings.size());
+        ctx.runOnClient(mc -> mc.gui.getChat().clearMessages(false));
+        ctx.waitTicks(3);
+        Path cleared = ctx.takeScreenshot("flawzer-world-15-p3-cleared");
+
+        long[] offPx = {pixelsNear(off, 0x55FFFF), pixelsNear(off, 0xFFAA00)};
+        long[] onPx = {pixelsNear(on, 0x55FFFF), pixelsNear(on, 0xFFAA00)};
+        long farPx = pixelsNear(farOnly, 0x55FFFF);
+        long[] recolPx = {pixelsNear(recoloured, 0xFF55FF), pixelsNear(recoloured, 0x55FFFF)};
+        long[] clearPx = {pixelsNear(cleared, 0xFF55FF), pixelsNear(cleared, 0xFFAA00)};
+        log("rings (particles minimal), jump/bonzo colour pixels: off " + offPx[0] + "/" + offPx[1] + ", on " + onPx[0] + "/"
+                + onPx[1] + "; far ring behind the wall alone " + farPx + "; jump recoloured pink " + recolPx[0]
+                + " (old colour " + recolPx[1] + "); after /fb p3 clear " + left + " rings, " + clearPx[0] + "/" + clearPx[1]);
+        check(offPx[0] < 20 && offPx[1] < 20, "ring colours on screen with Show Rings off");
+        check(onPx[0] >= 300 && onPx[1] >= 100, "rings not drawn: " + onPx[0] + " jump, " + onPx[1] + " bonzo pixels");
+        check(farPx >= 30, "the ring 40 blocks away behind the wall is not drawn: " + farPx);
+        check(recolPx[0] >= 300 && recolPx[1] < 20, "new jump ring colour not used: " + recolPx[0] + " new, " + recolPx[1] + " old");
+        check(left == 0 && clearPx[0] < 20 && clearPx[1] < 20, "/fb p3 clear left " + left + " rings and "
+                + clearPx[0] + "/" + clearPx[1] + " ring pixels");
+
+        ctx.runOnClient(mc -> {
+            FlawzerConfig.INSTANCE.showRings = false;
+            FlawzerConfig.INSTANCE.jumpRingColor = 0x55FFFF;
+            mc.options.particles().set(ParticleStatus.ALL);
+        });
     }
 
     // --------------------------------------------------------------------------------------------- relics
@@ -371,6 +607,7 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         ctx.waitTicks(15);
         int placed = clicks("cauldron-red");
         log("cauldron triggerbot: 0 on the orange cauldron, " + placed + " on the red one after the pick-up line");
+        frame(ctx, "sim-40-red-cauldron-placed");
         check(placed == 1, "expected exactly 1 click on the red cauldron, got " + placed);
 
         // Spawn boxes: nothing until Necron's last line, then the five spots (the red one in reach here).
@@ -424,6 +661,8 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
             c.starTracerAt = 3;
             c.starHealthColors = true;
             c.starDepthCheck = false;
+            c.starTracerWidth = 2f;
+            c.starTracerColor = 0xFFAA00;
         });
         ctx.waitTicks(10);
         check(tracerCount(ctx) == 0, "tracers before SkyBlock and a dungeon run");
@@ -434,12 +673,14 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         s.runCommand("tellraw @a \"[NPC] Mort: Here, I found this map when I first entered the dungeon.\"");
         ctx.waitTicks(10);
         int four = tracerCount(ctx);
+        frame(ctx, "sim-59-star-mobs-4-left-no-tracers");
         check(four == 0, "tracers with 4 starred mobs left in the room (tracer when left = 3): " + four);
 
         s.runCommand("kill @e[tag=m4]");
         s.runCommand("kill @e[tag=m4s]");
         ctx.waitTicks(10);
         int three = tracerCount(ctx);
+        frame(ctx, "sim-60-star-tracers-3-left");
         boolean farIncluded = ctx.computeOnClient(mc -> {
             for (int id : targetIds()) {
                 Entity e = mc.level.getEntity(id);
@@ -454,7 +695,9 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         check(three == 3 && !farIncluded, "expected tracers to exactly this room's 3 starred mobs, got " + three
                 + (farIncluded ? " including the next room's" : ""));
         ctx.waitTicks(5);
-        log("screenshot " + ctx.takeScreenshot("flawzer-world-8-star-tracers"));
+        Path healthShot = ctx.takeScreenshot("flawzer-world-8-star-tracers");
+        log("screenshot " + healthShot);
+        tracerStyleInWorld(ctx, healthShot);
 
         // The clear is over once the boss starts: blood cleared, then a boss line.
         s.runCommand("tellraw @a \"[BOSS] The Watcher: You have proven yourself. You may pass.\"");
@@ -464,6 +707,70 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         log("star mob tracers after the boss started: " + boss);
         check(boss == 0, "tracers still drawn in the boss: " + boss);
         s.runCommand("scoreboard objectives remove sb");
+    }
+
+    /**
+     * The same 3 tracers with Health colours off, in pink: at width 1, then width 8. Every tracer must be pink, the
+     * screenshots must show pink lines (none in the health-coloured shot before), and width 8 must cover several times
+     * the pixels width 1 does.
+     */
+    private void tracerStyleInWorld(ClientGameTestContext ctx, Path healthShot) {
+        int pink = 0xFF55FF;
+        ctx.runOnClient(mc -> {
+            FlawzerConfig c = FlawzerConfig.INSTANCE;
+            c.starHealthColors = false;
+            c.starTracerColor = pink;
+            c.starTracerWidth = 1f;
+        });
+        ctx.waitTicks(5);
+        boolean allPink = ctx.computeOnClient(mc -> {
+            Map<Integer, Integer> targets = tracerTargets();
+            return targets.size() == 3 && targets.values().stream().allMatch(v -> v == pink);
+        });
+        Path thin = ctx.takeScreenshot("flawzer-world-9-tracers-pink-width-1");
+        log("screenshot " + thin);
+        ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.starTracerWidth = 8f);
+        ctx.waitTicks(5);
+        frame(ctx, "sim-61-star-tracers-pink-width-8");
+        Path thick = ctx.takeScreenshot("flawzer-world-10-tracers-pink-width-8");
+        log("screenshot " + thick);
+
+        long before = pixelsNear(healthShot, pink);
+        long thinPx = pixelsNear(thin, pink);
+        long thickPx = pixelsNear(thick, pink);
+        log("tracer style in the world: 3 tracers all #FF55FF: " + allPink + "; pink pixels: health colours " + before
+                + ", width 1 " + thinPx + ", width 8 " + thickPx);
+        check(allPink, "with Health colours off every tracer should be the picked colour");
+        check(thinPx >= 150 && before * 10 < thinPx, "width-1 pink tracers not on screen: " + thinPx
+                + " pink pixels (health-coloured shot had " + before + ")");
+        check(thickPx >= thinPx * 3, "width 8 should draw much thicker lines than width 1: " + thickPx + " vs " + thinPx);
+
+        ctx.runOnClient(mc -> {
+            FlawzerConfig c = FlawzerConfig.INSTANCE;
+            c.starHealthColors = true;
+            c.starTracerColor = 0xFFAA00;
+            c.starTracerWidth = 2f;
+        });
+    }
+
+    /** Pixels in a screenshot within 40 per channel of {@code rgb}. */
+    private static long pixelsNear(Path png, int rgb) {
+        try {
+            BufferedImage img = ImageIO.read(png.toFile());
+            long n = 0;
+            for (int py = 0; py < img.getHeight(); py++) {
+                for (int px = 0; px < img.getWidth(); px++) {
+                    int p = img.getRGB(px, py);
+                    if (Math.abs(channel(p, 16) - channel(rgb, 16)) <= 40 && Math.abs(channel(p, 8) - channel(rgb, 8)) <= 40
+                            && Math.abs(channel(p, 0) - channel(rgb, 0)) <= 40) {
+                        n++;
+                    }
+                }
+            }
+            return n;
+        } catch (IOException e) {
+            throw new AssertionError("could not read " + png, e);
+        }
     }
 
     private static void spawnStarred(TestServerContext s, String tag, String x, String z, String name) {
@@ -477,15 +784,174 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         return ctx.computeOnClient(mc -> targetIds().size());
     }
 
-    @SuppressWarnings("unchecked")
     private static Set<Integer> targetIds() {
+        return tracerTargets().keySet();
+    }
+
+    /** Mob id to tracer colour (RGB), as the highlighter is drawing them right now. */
+    @SuppressWarnings("unchecked")
+    private static Map<Integer, Integer> tracerTargets() {
         try {
             Field f = Class.forName("dev.flawzer.addons.feature.visuals.StarMobHighlighter").getDeclaredField("tracerTargets");
             f.setAccessible(true);
-            return ((Map<Integer, Integer>) f.get(null)).keySet();
+            return (Map<Integer, Integer>) f.get(null);
         } catch (ReflectiveOperationException e) {
             throw new AssertionError("could not read StarMobHighlighter.tracerTargets", e);
         }
+    }
+
+    // ------------------------------------------------------------------------------------- dungeon breaker
+
+    private static final String GIVE_BREAKER =
+            "item replace entity @p hotbar.0 with minecraft:diamond_pickaxe[custom_name=\"Dungeonbreaker\",custom_data={id:\"DUNGEONBREAKER\"}]";
+    private static final String GIVE_PLAIN_PICK =
+            "item replace entity @p hotbar.1 with minecraft:diamond_pickaxe[custom_name=\"Diamond Pickaxe\"]";
+
+    /**
+     * A stone-brick wall, highlighted with the chat commands while looking at each block, mined in survival. Holding
+     * the Dungeonbreaker on a highlighted block mines it; an unhighlighted block, or a plain pickaxe, is left alone.
+     * Export, clear and import round-trip the list through the clipboard.
+     */
+    private void dungeonBreaker(ClientGameTestContext ctx, TestSingleplayerContext world) {
+        var s = world.getServer();
+        arrive(ctx, world, 305.5, 101, 302.5, 0, 0);
+        s.runCommand("fill 300 100 298 310 100 310 minecraft:polished_andesite");
+        s.runCommand("fill 300 101 298 310 106 310 minecraft:air");
+        s.runCommand("fill 301 101 305 309 104 305 minecraft:stone_bricks");
+        arrive(ctx, world, 305.5, 101, 302.5, 0, 0);
+        s.runCommand("gamemode survival @p");
+        s.runCommand("clear @p");
+        s.runCommand(GIVE_BREAKER);
+        s.runCommand(GIVE_PLAIN_PICK);
+        ctx.runOnClient(mc -> {
+            mc.player.getInventory().setSelectedSlot(0);
+            FlawzerConfig c = FlawzerConfig.INSTANCE;
+            c.dungeonBreakerBlocks.clear();
+            c.dungeonBreaker = true;
+            c.dungeonBreakerTriggerbot = false;
+            c.dungeonBreakerHighlight = true;
+        });
+        ctx.waitTicks(5);
+        String held = ctx.computeOnClient(mc -> mc.player.getMainHandItem().getHoverName().getString());
+        check(held.equals("Dungeonbreaker") && isBlock(world, new BlockPos(305, 101, 305), Blocks.STONE_BRICKS),
+                "premise: holding the Dungeonbreaker in front of the wall; holding '" + held + "'");
+
+        // Highlight a 2x2 doorway with the commands, each while looking at its block.
+        BlockPos[] door = {new BlockPos(305, 101, 305), new BlockPos(305, 102, 305),
+                new BlockPos(304, 101, 305), new BlockPos(304, 102, 305)};
+        String[] colours = {"red", "#FFAA00", "55FF55", "aqua"};
+        for (int i = 0; i < door.length; i++) {
+            look(ctx, Vec3.atCenterOf(door[i]).add(0, 0, -0.5));
+            check(crosshairOn(ctx, door[i]), "premise: crosshair is not on " + door[i].toShortString());
+            command(ctx, "fb blocks add " + colours[i]);
+        }
+        BlockPos extra = new BlockPos(307, 102, 305);
+        look(ctx, Vec3.atCenterOf(extra).add(0, 0, -0.5));
+        command(ctx, "fb blocks add blue");
+        command(ctx, "fb blocks color gold");
+        int afterAdd = highlightCount(ctx);
+        String extraColour = highlightColour(ctx, extra);
+        command(ctx, "fb blocks color cyan");
+        String cyan = highlightColour(ctx, extra);
+        command(ctx, "fb blocks color light blue");
+        String lightBlue = highlightColour(ctx, extra);
+        command(ctx, "fb blocks color Light_Blue");
+        String lightBlueAgain = highlightColour(ctx, extra);
+        command(ctx, "fb blocks remove");
+        int afterRemove = highlightCount(ctx);
+        log("dungeon breaker commands: " + afterAdd + " highlighted after add, recoloured to " + extraColour
+                + ", cyan " + cyan + ", light blue " + lightBlue + " (Light_Blue " + lightBlueAgain + "), "
+                + afterRemove + " after remove");
+        check(afterAdd == 5 && extraColour.equals("FFAA00") && afterRemove == 4,
+                "add/color/remove: expected 5, FFAA00, 4; got " + afterAdd + ", " + extraColour + ", " + afterRemove);
+        check(cyan.equals("00FFFF") && lightBlue.equals("55CCFF") && lightBlueAgain.equals("55CCFF"),
+                "cyan / light blue names: got " + cyan + ", " + lightBlue + ", " + lightBlueAgain);
+
+        // Export, clear, import: the same list comes back.
+        command(ctx, "fb blocks export");
+        String exported = ctx.computeOnClient(mc -> mc.keyboardHandler.getClipboard());
+        command(ctx, "fb blocks clear");
+        int cleared = highlightCount(ctx);
+        command(ctx, "fb blocks import");
+        int imported = highlightCount(ctx);
+        ctx.runOnClient(mc -> mc.keyboardHandler.setClipboard(""));
+        command(ctx, "fb blocks export");
+        String reexported = ctx.computeOnClient(mc -> mc.keyboardHandler.getClipboard());
+        log("export/import: " + exported.length() + " chars exported, " + cleared + " after clear, " + imported
+                + " after import, round trip " + (exported.equals(reexported) ? "identical" : "DIFFERENT"));
+        check(cleared == 0 && imported == 4 && exported.equals(reexported) && exported.contains("\"color\":\"#FF5555\""),
+                "export/import did not round-trip: " + exported + " / " + reexported);
+
+        look(ctx, Vec3.atCenterOf(door[0]).add(0, 0, -0.5));
+        frame(ctx, "sim-70-dungeon-breaker-highlights");
+
+        // Control 1: triggerbot on, Dungeonbreaker in hand, looking at an unhighlighted brick: nothing is mined.
+        ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.dungeonBreakerTriggerbot = true);
+        BlockPos plain = new BlockPos(307, 101, 305);
+        look(ctx, Vec3.atCenterOf(plain).add(0, 0, -0.5));
+        ctx.waitTicks(30);
+        boolean plainHeld = ctx.computeOnClient(mc -> mc.options.keyAttack.isDown());
+        check(isBlock(world, plain, Blocks.STONE_BRICKS) && !plainHeld, "an unhighlighted block was mined");
+
+        // Control 2: a plain diamond pickaxe on a highlighted block: nothing is mined.
+        ctx.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(1));
+        look(ctx, Vec3.atCenterOf(door[0]).add(0, 0, -0.5));
+        ctx.waitTicks(30);
+        check(isBlock(world, door[0], Blocks.STONE_BRICKS), "a highlighted block was mined without the Dungeonbreaker");
+
+        // The real thing: the Dungeonbreaker mines each highlighted block it looks at, then lets go.
+        ctx.runOnClient(mc -> mc.player.getInventory().setSelectedSlot(0));
+        StringBuilder ticks = new StringBuilder();
+        for (int i = 0; i < door.length; i++) {
+            BlockPos target = door[i];
+            look(ctx, Vec3.atCenterOf(target).add(0, 0, -0.5));
+            int t = 0;
+            while (isBlock(world, target, Blocks.STONE_BRICKS) && t < 60) {
+                if (i == 0 && t % 2 == 0 && t <= 12) {
+                    frame(ctx, String.format(Locale.ROOT, "sim-71-mining-%02d-fast", t));
+                }
+                ctx.waitTick();
+                t++;
+            }
+            check(!isBlock(world, target, Blocks.STONE_BRICKS), "highlighted block " + target.toShortString() + " not mined in 60 ticks");
+            ticks.append(' ').append(t);
+        }
+        ctx.waitTicks(3);
+        frame(ctx, "sim-72-doorway-mined");
+        look(ctx, Vec3.atCenterOf(plain).add(0, 0, -0.5));
+        ctx.waitTicks(5);
+        boolean stillHeld = ctx.computeOnClient(mc -> mc.options.keyAttack.isDown());
+        log("dungeon breaker: 4 highlighted blocks mined, ticks each:" + ticks + "; unhighlighted brick and plain pickaxe "
+                + "left alone; left click held afterwards: " + stillHeld);
+        check(!stillHeld && isBlock(world, plain, Blocks.STONE_BRICKS), "left click still held, or the plain brick was mined");
+        ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.dungeonBreaker = false);
+        s.runCommand("gamemode creative @p");
+    }
+
+    private static void command(ClientGameTestContext ctx, String command) {
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand(command));
+        ctx.waitTicks(2);
+    }
+
+    /** The highlight colour at {@code pos} as RRGGBB, or "none". */
+    private static String highlightColour(ClientGameTestContext ctx, BlockPos pos) {
+        return ctx.computeOnClient(mc -> {
+            for (var b : FlawzerConfig.INSTANCE.dungeonBreakerBlocks) {
+                if (b.x == pos.getX() && b.y == pos.getY() && b.z == pos.getZ()) {
+                    return String.format(Locale.ROOT, "%06X", b.color);
+                }
+            }
+            return "none";
+        });
+    }
+
+    private static int highlightCount(ClientGameTestContext ctx) {
+        return ctx.computeOnClient(mc -> FlawzerConfig.INSTANCE.dungeonBreakerBlocks.size());
+    }
+
+    /** One frame of the simulation strip: the screen right now. */
+    private static void frame(ClientGameTestContext ctx, String name) {
+        log("screenshot " + ctx.takeScreenshot(name));
     }
 
     // -------------------------------------------------------------------------------------------- helpers
@@ -548,6 +1014,9 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         c.relics = c.cauldronTriggerbot = c.relicRenderSpawnBox = false;
         c.terminals = c.terminalTriggerbot = c.terminalShowHitbox = false;
         c.starMobHighlighter = false;
+        c.dungeonBreaker = false;
+        c.jumpRings = c.autoBonzo = c.bonzoRings = c.showRings = false;
+        c.rings.clear();
         FlawzerConfig.save();
         Minecraft.getInstance().options.keyUp.setDown(false);
     }

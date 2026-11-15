@@ -3,6 +3,7 @@ package dev.flawzer.addons.gui;
 import dev.flawzer.addons.compat.Compat;
 import dev.flawzer.addons.config.FlawzerConfig;
 import dev.flawzer.addons.gui.GuiOptions.Category;
+import dev.flawzer.addons.gui.GuiOptions.ColorPicker;
 import dev.flawzer.addons.gui.GuiOptions.Feature;
 import dev.flawzer.addons.gui.GuiOptions.Option;
 import dev.flawzer.addons.gui.GuiOptions.Slider;
@@ -13,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.DoubleConsumer;
+import java.util.function.DoubleToIntFunction;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.screens.Screen;
@@ -24,8 +26,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 
 /**
- * The Flawzer Addons menu. Category tabs along the top; on the left, the category's features with their switches; on
- * the right, the selected feature's options. Opened with {@code /fa}, {@code /flawzer} or the menu key (Right Shift).
+ * The Flawzer Addons menu. Categories in a sidebar on the left; on the right, every feature of the selected category as
+ * a card with its switch and, under it, all of its options. Opened with {@code /fb}, {@code /flawzer} or the menu key
+ * (Right Shift).
  *
  * <p>Text uses the bundled Onest font through vanilla's TrueType support. Minecraft samples font atlases without
  * smoothing, so the font is defined once per GUI scale ({@code assets/flawzer/font/<size>_<scale>.json}) and each
@@ -36,6 +39,7 @@ import net.minecraft.util.Mth;
  */
 public class FlawzerGui extends Screen {
     private static final int BG = 0xFF101115;
+    private static final int SIDEBAR = 0xFF0B0C0F;
     private static final int SURFACE = 0xFF16181D;
     private static final int SURFACE_HOVER = 0xFF1C1F26;
     private static final int SELECTED = 0xFF1F2231;
@@ -52,18 +56,37 @@ public class FlawzerGui extends Screen {
     static final String SMALL = "small";
     static final String TITLE = "title";
 
-    static final int HEADER_H = 44;
-    static final int FOOTER_H = 26;
-    static final int LIST_W = 168;
-    static final int ROW_H = 38;
-    static final int ROW_GAP = 4;
-    static final int TOGGLE_H = 32;
-    static final int SLIDER_H = 42;
+    // Layout, in GUI pixels. Public so the playtest can find things on screen.
+    public static final int SIDEBAR_W = 118;
+    /** First category row, below the window's top edge. */
+    public static final int CAT_TOP = 14;
+    public static final int CAT_H = 28;
+    public static final int CAT_GAP = 4;
+    /** Height of the category title above the cards. */
+    public static final int PANE_HEADER_H = 40;
+    /** Space between the cards and the pane's sides. */
+    public static final int CONTENT_PAD = 12;
+    /** Space between the cards' view and the window's bottom edge. */
+    public static final int CONTENT_BOTTOM = 10;
+    /** Space above the first card and below the last one, inside the scrolling view. */
+    public static final int CONTENT_TOP = 4;
+    public static final int CONTENT_END = 8;
+    public static final int CARD_GAP = 8;
+    /** Option rows' inset from the card's sides. */
+    public static final int CARD_PAD = 12;
+    /** Space under a card's last option. */
+    public static final int CARD_BOTTOM = 6;
+    public static final int TOGGLE_H = 32;
+    public static final int SLIDER_H = 42;
+    public static final int COLOR_H = 74;
+    /** Colour picker presets: ZACA's orange, then Minecraft's red, yellow, green, aqua, blue, pink and white. */
+    static final int[] PRESETS = {0xFFAA00, 0xFF5555, 0xFFFF55, 0x55FF55, 0x55FFFF, 0x5555FF, 0xFF55FF, 0xFFFFFF};
+    public static final int PRESET_SIZE = 12;
+    public static final int PRESET_STEP = 17;
     private static final long OPEN_NANOS = 180_000_000L;
 
     /** Remembered between openings. */
     private static int lastCategory;
-    private static final Map<String, Integer> selectedFeature = new java.util.HashMap<>();
 
     private record Hit(double x1, double y1, double x2, double y2, int button, Runnable click, DoubleConsumer drag) {
         boolean contains(double x, double y) {
@@ -75,6 +98,8 @@ public class FlawzerGui extends Screen {
     private final List<Category> categories = GuiOptions.categories();
     private final List<Hit> hits = new ArrayList<>();
     private final Map<Object, Float> anim = new IdentityHashMap<>();
+    /** Each colour picker's hue, kept while its colour is white, grey or black (which have none). */
+    private final Map<Object, Float> hues = new IdentityHashMap<>();
     private int category = lastCategory;
     private double scroll;
     private double scrollTarget;
@@ -87,7 +112,7 @@ public class FlawzerGui extends Screen {
     private float alpha = 1f;
     /** GUI scale: physical pixels per GUI pixel. */
     private int k = 1;
-    /** Hit areas outside this vertical band are dropped (the scrolling options pane). */
+    /** Hit areas outside this vertical band are dropped (the scrolling cards). */
     private double clipTop = Double.NEGATIVE_INFINITY;
     private double clipBottom = Double.POSITIVE_INFINITY;
 
@@ -105,15 +130,15 @@ public class FlawzerGui extends Screen {
     }
 
     /** Window bounds for the current screen size: {x, y, w, h}. */
-    static int[] window(int screenW, int screenH) {
-        int w = Math.min(screenW - 24, 470);
-        int h = Math.min(screenH - 24, 290);
+    public static int[] window(int screenW, int screenH) {
+        int w = Math.min(screenW - 24, 500);
+        int h = Math.min(screenH - 24, 300);
         return new int[]{(screenW - w) / 2, (screenH - h) / 2, w, h};
     }
 
-    /** Width of one category tab, for {@code count} tabs in a window {@code w} wide. */
-    static int tabWidth(int w, int count) {
-        return Math.min(70, (w - 176) / count - 4);
+    /** Top of category row {@code index} in the sidebar, for a window whose top is {@code winY}. */
+    public static int categoryY(int winY, int index) {
+        return winY + CAT_TOP + index * (CAT_H + CAT_GAP);
     }
 
     @Override
@@ -140,45 +165,48 @@ public class FlawzerGui extends Screen {
         g.pose().scale(scale, scale);
         g.pose().translate(-this.width / 2f, -this.height / 2f);
 
+        // Window: a border, the sidebar's darker shade, and the pane on the right with its left corners squared off.
         round(g, x, y, x + w, y + h, 10, BORDER);
-        roundPx(g, x * k + 1, y * k + 1, (x + w) * k - 1, (y + h) * k - 1, 10 * k - 1, BG);
+        roundPx(g, x * k + 1, y * k + 1, (x + w) * k - 1, (y + h) * k - 1, 10 * k - 1, SIDEBAR);
+        int px = x + SIDEBAR_W;
+        roundPx(g, px * k, y * k + 1, (x + w) * k - 1, (y + h) * k - 1, 10 * k - 1, BG);
+        rect(g, px, y + 1f / k, px + 12, y + h - 1f / k, BG);
+        rect(g, px, y + 1f / k, px + 1f / k, y + h - 1f / k, BORDER);
 
-        drawHeader(g, x, y, w, mouseX, mouseY);
-        int bodyTop = y + HEADER_H;
-        int bodyBottom = y + h - FOOTER_H;
-        Category cat = this.categories.get(this.category);
-        int selected = Mth.clamp(selectedFeature.getOrDefault(cat.name(), 0), 0, cat.features().size() - 1);
-        drawList(g, cat, selected, x + 10, bodyTop, mouseX, mouseY);
-        drawDetail(g, cat.features().get(selected), x + 10 + LIST_W + 10, bodyTop, x + w - 10, bodyBottom, mouseX, mouseY);
-        drawFooter(g, x, y, w, h);
+        drawSidebar(g, x, y, h, mouseX, mouseY);
+        drawPane(g, this.categories.get(this.category), px, y, x + w, y + h, mouseX, mouseY);
 
         g.pose().popMatrix();
     }
 
     // ------------------------------------------------------------------------------------------------ parts
 
-    private void drawHeader(GuiGraphicsExtractor g, int x, int y, int w, int mouseX, int mouseY) {
-        // Logo: a rounded gradient tile and the name.
-        roundGradient(g, x + 14, y + 13, x + 32, y + 31, 5, ACCENT_TOP, ACCENT);
-        text(g, "F", BODY, x + 23 - width("F", BODY) / 2, y + 18, 0xFFFFFFFF);
-        text(g, "flawzer", TITLE, x + 40, y + 14, TEXT);
-        text(g, "addons", SMALL, x + 42 + width("flawzer", TITLE), y + 16, MUTED);
-
-        // Tabs, right-aligned before the close button, with a pill that slides to the selected one.
-        int count = this.categories.size();
-        int tabW = tabWidth(w, count);
-        int tabsX = x + w - 34 - count * (tabW + 4) + 4;
-        int ty = y + 12;
-        float pill = animate("tab", tabsX + this.category * (tabW + 4), 18f);
-        round(g, pill, ty, pill + tabW, ty + 20, 10, 0x338B7CFF);
-        for (int i = 0; i < count; i++) {
-            int tx = tabsX + i * (tabW + 4);
-            boolean hover = in(mouseX, mouseY, tx, ty, tx + tabW, ty + 20);
-            String name = ellipsize(this.categories.get(i).name(), BODY, tabW - 6);
-            text(g, name, BODY, tx + (tabW - width(name, BODY)) / 2, ty + 6,
-                i == this.category ? TEXT : hover ? SUB : MUTED);
+    private void drawSidebar(GuiGraphicsExtractor g, int x, int y, int h, int mouseX, int mouseY) {
+        int rx1 = x + 8;
+        int rx2 = x + SIDEBAR_W - 8;
+        // A pill that slides to the selected category, with the accent bar on its left.
+        float pill = animate("category", categoryY(y, this.category), 18f);
+        round(g, rx1, pill, rx2, pill + CAT_H, 7, SELECTED);
+        round(g, rx1, pill + 8, rx1 + 2.5f, pill + CAT_H - 8, 1.25f, ACCENT);
+        for (int i = 0; i < this.categories.size(); i++) {
+            Category cat = this.categories.get(i);
+            int ry = categoryY(y, i);
+            boolean selected = i == this.category;
+            boolean hover = in(mouseX, mouseY, rx1, ry, rx2, ry + CAT_H);
+            if (hover && !selected) {
+                round(g, rx1, ry, rx2, ry + CAT_H, 7, SURFACE_HOVER);
+            }
+            text(g, cat.name(), BODY, rx1 + 12, ry + 10, selected ? TEXT : hover ? SUB : MUTED);
+            int on = 0;
+            for (Feature f : cat.features()) {
+                if (f.enabled().getAsBoolean()) {
+                    on++;
+                }
+            }
+            String count = on + "/" + cat.features().size();
+            text(g, count, SMALL, rx2 - 10 - width(count, SMALL), ry + 11, on > 0 ? ACCENT_TOP : FAINT);
             int index = i;
-            hit(tx, ty, tx + tabW, ty + 20, -1, () -> {
+            hit(rx1, ry, rx2, ry + CAT_H, -1, () -> {
                 if (this.category != index) {
                     this.category = index;
                     this.scroll = 0;
@@ -187,106 +215,110 @@ public class FlawzerGui extends Screen {
             });
         }
 
+        text(g, "/fb  ·  Right Shift", SMALL, rx1 + 4, y + h - 30, FAINT);
+        String version = FabricLoader.getInstance().getModContainer("flawzer")
+            .map(m -> "v" + m.getMetadata().getVersion().getFriendlyString()).orElse("");
+        text(g, ellipsize(version, SMALL, rx2 - rx1 - 4), SMALL, rx1 + 4, y + h - 18, FAINT);
+    }
+
+    private void drawPane(GuiGraphicsExtractor g, Category cat, int px, int top, int right, int bottom,
+                          int mouseX, int mouseY) {
+        text(g, cat.name(), TITLE, px + CONTENT_PAD + 4, top + 14, TEXT);
+
         // Close.
-        int cx = x + w - 26;
-        int cy = y + 15;
+        int cx = right - 26;
+        int cy = top + 15;
         boolean closeHover = in(mouseX, mouseY, cx - 3, cy - 3, cx + 13, cy + 13);
         if (closeHover) {
             round(g, cx - 3, cy - 3, cx + 13, cy + 13, 4, SURFACE_HOVER);
         }
-        float s = 1f / k;
         line(g, cx + 2, cy + 2, cx + 8, cy + 8, closeHover ? TEXT : MUTED);
         line(g, cx + 8, cy + 2, cx + 2, cy + 8, closeHover ? TEXT : MUTED);
         hit(cx - 3, cy - 3, cx + 13, cy + 13, -1, this::onClose);
 
-        rect(g, x + 1f / k, y + HEADER_H - 4, x + w - 1f / k, y + HEADER_H - 4 + s, BORDER);
-    }
-
-    private void drawList(GuiGraphicsExtractor g, Category cat, int selected, int lx, int top, int mouseX, int mouseY) {
-        for (int i = 0; i < cat.features().size(); i++) {
-            Feature feature = cat.features().get(i);
-            int ry = top + 2 + i * (ROW_H + ROW_GAP);
-            boolean isSelected = i == selected;
-            boolean hover = in(mouseX, mouseY, lx, ry, lx + LIST_W, ry + ROW_H);
-            if (isSelected || hover) {
-                round(g, lx, ry, lx + LIST_W, ry + ROW_H, 7, isSelected ? SELECTED : SURFACE_HOVER);
-            }
-            float sel = animate(feature, isSelected ? 1f : 0f, 16f);
-            if (sel > 0.01f) {
-                round(g, lx, ry + 19 - 9 * sel, lx + 2.5f, ry + 19 + 9 * sel, 1.25f, ACCENT);
-            }
-            boolean on = feature.enabled().getAsBoolean();
-            text(g, ellipsize(feature.name(), BODY, LIST_W - 50), BODY, lx + 11, ry + 8, TEXT);
-            text(g, on ? "On" : "Off", SMALL, lx + 11, ry + 22, on ? ACCENT_TOP : FAINT);
-
-            int sx = lx + LIST_W - 10 - 22;
-            int sy = ry + 13;
-            int index = i;
-            hit(lx, ry, lx + LIST_W, ry + ROW_H, -1, () -> {
-                selectedFeature.put(cat.name(), index);
-                this.scroll = 0;
-                this.scrollTarget = 0;
-            });
-            toggleSwitch(g, sx, sy, 22, 12, animate(feature.enabled(), on ? 1f : 0f, 16f));
-            hit(sx - 4, sy - 4, sx + 26, sy + 16, 0, () -> feature.setEnabled().accept(!on));
-        }
-    }
-
-    private void drawDetail(GuiGraphicsExtractor g, Feature feature, int dx, int top, int right, int bottom,
-                            int mouseX, int mouseY) {
-        round(g, dx, top, right, bottom, 8, SURFACE);
-        int dw = right - dx;
-        int pad = 12;
+        int viewTop = top + PANE_HEADER_H;
+        int viewBottom = bottom - CONTENT_BOTTOM;
+        int x1 = px + CONTENT_PAD;
+        int x2 = right - CONTENT_PAD;
 
         // Smooth scrolling toward the wheel's target.
         this.scroll += (this.scrollTarget - this.scroll) * Math.min(1f, this.frameSeconds * 16f);
-        g.enableScissor(dx, top + 1, right, bottom - 1);
-        this.clipTop = top + 1;
-        this.clipBottom = bottom - 1;
-        int cy = top + pad - (int) Math.round(this.scroll);
-
-        text(g, feature.name(), TITLE, dx + pad, cy, TEXT);
-        cy += 18;
-        for (String line : wrap(feature.description(), SMALL, dw - 2 * pad, 2)) {
-            text(g, line, SMALL, dx + pad, cy, MUTED);
-            cy += 10;
+        g.enableScissor(px + 1, viewTop, right - 1, viewBottom);
+        this.clipTop = viewTop;
+        this.clipBottom = viewBottom;
+        int cardY = viewTop + CONTENT_TOP - (int) Math.round(this.scroll);
+        for (Feature feature : cat.features()) {
+            cardY += drawCard(g, feature, x1, cardY, x2, mouseX, mouseY) + CARD_GAP;
         }
-        cy += 8;
-        rect(g, dx + pad, cy, right - pad, cy + 1f / k, BORDER);
-        cy += 6;
-
-        if (feature.options().isEmpty()) {
-            text(g, "No options for this feature", SMALL, dx + pad, cy + 4, FAINT);
-            cy += 20;
-        }
-        boolean enabled = feature.enabled().getAsBoolean();
-        for (Option option : feature.options()) {
-            int rowH = option instanceof Toggle ? TOGGLE_H : SLIDER_H;
-            boolean hover = inClip(mouseX, mouseY, dx + 4, cy, right - 4, cy + rowH);
-            if (hover && this.dragging == null) {
-                round(g, dx + 4, cy, right - 4, cy + rowH, 6, SURFACE_HOVER);
-            }
-            int label = enabled ? TEXT : SUB;
-            switch (option) {
-                case Toggle t -> drawToggle(g, t, dx, cy, dw, pad, label);
-                case Slider s -> drawSlider(g, s, dx, cy, dw, pad, label);
-            }
-            cy += rowH;
-        }
-
         this.clipTop = Double.NEGATIVE_INFINITY;
         this.clipBottom = Double.POSITIVE_INFINITY;
         g.disableScissor();
 
-        double content = cy + this.scroll - top + pad;
-        double view = bottom - top;
+        double content = cardY - CARD_GAP + CONTENT_END + Math.round(this.scroll) - viewTop;
+        double view = viewBottom - viewTop;
         this.maxScroll = Math.max(0, content - view);
         this.scrollTarget = Mth.clamp(this.scrollTarget, 0, this.maxScroll);
         if (this.maxScroll > 0) {
             double barH = Math.max(16, view * view / content);
-            double barY = top + 4 + (view - 8 - barH) * (this.scroll / this.maxScroll);
-            round(g, right - 5, (float) barY, right - 3, (float) (barY + barH), 1, FAINT);
+            double barY = viewTop + 2 + (view - 4 - barH) * (this.scroll / this.maxScroll);
+            round(g, right - 7, (float) barY, right - 5, (float) (barY + barH), 1, FAINT);
         }
+    }
+
+    /** One feature: a header with its name, description and switch, then its options. Returns the card's height. */
+    private int drawCard(GuiGraphicsExtractor g, Feature feature, int x1, int y, int x2, int mouseX, int mouseY) {
+        int w = x2 - x1;
+        int sx = x2 - CARD_PAD - 22;
+        List<String> desc = wrap(feature.description(), SMALL, sx - x1 - CARD_PAD - 10, 2);
+        int headerH = 30 + desc.size() * 10;
+        int height = headerH;
+        for (Option option : feature.options()) {
+            height += optionHeight(option);
+        }
+        if (!feature.options().isEmpty()) {
+            height += CARD_BOTTOM;
+        }
+
+        round(g, x1, y, x2, y + height, 8, SURFACE);
+        boolean on = feature.enabled().getAsBoolean();
+        if (inClip(mouseX, mouseY, x1, y, x2, y + headerH) && this.dragging == null) {
+            round(g, x1 + 3, y + 3, x2 - 3, y + headerH - 3, 6, SURFACE_HOVER);
+        }
+        text(g, feature.name(), BODY, x1 + CARD_PAD, y + 10, TEXT);
+        int ly = y + 23;
+        for (String line : desc) {
+            text(g, line, SMALL, x1 + CARD_PAD, ly, MUTED);
+            ly += 10;
+        }
+        toggleSwitch(g, sx, y + (headerH - 12) / 2f, 22, 12, animate(feature.enabled(), on ? 1f : 0f, 16f));
+        hit(x1, y, x2, y + headerH, 0, () -> feature.setEnabled().accept(!on));
+
+        if (!feature.options().isEmpty()) {
+            rect(g, x1 + CARD_PAD, y + headerH - 1f / k, x2 - CARD_PAD, y + headerH, BORDER);
+        }
+        int oy = y + headerH;
+        int label = on ? TEXT : SUB;
+        for (Option option : feature.options()) {
+            int rowH = optionHeight(option);
+            if (inClip(mouseX, mouseY, x1 + 4, oy, x2 - 4, oy + rowH) && this.dragging == null) {
+                round(g, x1 + 4, oy, x2 - 4, oy + rowH, 6, SURFACE_HOVER);
+            }
+            switch (option) {
+                case Toggle t -> drawToggle(g, t, x1, oy, w, CARD_PAD, label);
+                case Slider s -> drawSlider(g, s, x1, oy, w, CARD_PAD, label);
+                case ColorPicker p -> drawColor(g, p, x1, oy, w, CARD_PAD, label, mouseX, mouseY);
+            }
+            oy += rowH;
+        }
+        return height;
+    }
+
+    private static int optionHeight(Option option) {
+        return switch (option) {
+            case Toggle t -> TOGGLE_H;
+            case Slider s -> SLIDER_H;
+            case ColorPicker p -> COLOR_H;
+        };
     }
 
     private void drawToggle(GuiGraphicsExtractor g, Toggle t, int dx, int y, int dw, int pad, int label) {
@@ -316,12 +348,66 @@ public class FlawzerGui extends Screen {
             mx -> s.set().accept(snap(s.min() + (s.max() - s.min()) * frac(mx, tx1, tx2), s.min(), s.max(), s.step())));
     }
 
-    private void drawFooter(GuiGraphicsExtractor g, int x, int y, int w, int h) {
-        int fy = y + h - FOOTER_H + 9;
-        text(g, "/fa  ·  /flawzer  ·  Right Shift", SMALL, x + 14, fy, FAINT);
-        String version = FabricLoader.getInstance().getModContainer("flawzer")
-            .map(m -> "v" + m.getMetadata().getVersion().getFriendlyString()).orElse("");
-        text(g, version, SMALL, x + w - 14 - width(version, SMALL), fy, FAINT);
+    /**
+     * Name, hex code and a swatch of the colour; under them a hue bar, a shade bar (white, the hue, black) and a row
+     * of presets. Dragging the hue keeps the shade, unless the colour is white, grey or black, where it goes to the
+     * full hue so the drag shows.
+     */
+    private void drawColor(GuiGraphicsExtractor g, ColorPicker p, int dx, int y, int dw, int pad, int label,
+                           int mouseX, int mouseY) {
+        int rgb = p.get().getAsInt() & 0xFFFFFF;
+        float[] hsv = hsv(rgb);
+        boolean grey = hsv[1] < 0.02f;
+        float hue = grey ? this.hues.getOrDefault(p, 0f) : hsv[0];
+        if (!grey) {
+            this.hues.put(p, hue);
+        }
+        float shade = shadeOf(hsv);
+
+        int sx = dx + dw - pad - 22;
+        String hex = String.format(Locale.ROOT, "#%06X", rgb);
+        text(g, p.name(), BODY, dx + pad, y + 6, label);
+        text(g, hex, SMALL, sx - 6 - width(hex, SMALL), y + 7, MUTED);
+        framed(g, sx, y + 5, sx + 22, y + 16, 4, BORDER, 0xFF000000 | rgb);
+        text(g, ellipsize(p.description(), SMALL, dw - 2 * pad), SMALL, dx + pad, y + 18, MUTED);
+
+        int tx1 = dx + pad;
+        int tx2 = dx + dw - pad;
+        strip(g, tx1, y + 31, tx2, y + 37, t -> Mth.hsvToRgb((float) t, 1f, 1f));
+        knob(g, tx1 + (tx2 - tx1) * hue, y + 34, Mth.hsvToRgb(hue, 1f, 1f));
+        hit(dx + 4, y + 28, dx + dw - 4, y + 40, 0, null, mx -> {
+            float h = (float) frac(mx, tx1, tx2);
+            this.hues.put(p, h);
+            float[] now = hsv(p.get().getAsInt() & 0xFFFFFF);
+            p.set().accept(fromShade(h, now[1] < 0.02f ? 0.5f : shadeOf(now)));
+        });
+
+        strip(g, tx1, y + 43, tx2, y + 49, t -> fromShade(hue, (float) t));
+        knob(g, tx1 + (tx2 - tx1) * shade, y + 46, rgb);
+        hit(dx + 4, y + 40, dx + dw - 4, y + 52, 0, null,
+            mx -> p.set().accept(fromShade(this.hues.getOrDefault(p, hue), (float) frac(mx, tx1, tx2))));
+
+        int py = y + 56;
+        for (int i = 0; i < PRESETS.length; i++) {
+            int px = tx1 + i * PRESET_STEP;
+            if (px + PRESET_SIZE > tx2) {
+                break;
+            }
+            int preset = PRESETS[i];
+            boolean hover = inClip(mouseX, mouseY, px - 2, py - 2, px + PRESET_SIZE + 2, py + PRESET_SIZE + 2);
+            if (preset == rgb || hover) {
+                round(g, px - 1.5f, py - 1.5f, px + PRESET_SIZE + 1.5f, py + PRESET_SIZE + 1.5f, 5f,
+                    preset == rgb ? TEXT : MUTED);
+            }
+            round(g, px, py, px + PRESET_SIZE, py + PRESET_SIZE, 3.5f, 0xFF000000 | preset);
+            hit(px - 2, py - 2, px + PRESET_SIZE + 2, py + PRESET_SIZE + 2, 0, () -> {
+                p.set().accept(preset);
+                float[] presetHsv = hsv(preset);
+                if (presetHsv[1] >= 0.02f) {
+                    this.hues.put(p, presetHsv[0]);
+                }
+            });
+        }
     }
 
     // ------------------------------------------------------------------------------------------------ input
@@ -430,6 +516,41 @@ public class FlawzerGui extends Screen {
     private void toggleSwitch(GuiGraphicsExtractor g, float x, float y, float w, float h, float t) {
         round(g, x, y, x + w, y + h, h / 2f, blend(TRACK, ACCENT, t));
         circle(g, x + h / 2f + (w - h) * t, y + h / 2f, h / 2f - 2f, 0xFFFFFFFF);
+    }
+
+    /** A slider knob: a white disc with {@code rgb} in its middle. */
+    private void knob(GuiGraphicsExtractor g, float cx, float cy, int rgb) {
+        circle(g, cx, cy, 4.5f, 0xFFFFFFFF);
+        circle(g, cx, cy, 3f, 0xFF000000 | rgb);
+    }
+
+    /** A rounded bar coloured along its length: {@code colorAt(t)} for t from 0 at the left to 1 at the right. */
+    private void strip(GuiGraphicsExtractor g, float x1, float y1, float x2, float y2, DoubleToIntFunction colorAt) {
+        int px1 = Math.round(x1 * k);
+        int px2 = Math.round(x2 * k);
+        int py1 = Math.round(y1 * k);
+        int py2 = Math.round(y2 * k);
+        int r = (py2 - py1) / 2;
+        g.pose().pushMatrix();
+        g.pose().scale(1f / k, 1f / k);
+        for (int px = px1; px < px2; px++) {
+            int fromEdge = Math.min(px - px1, px2 - 1 - px);
+            int inset = 0;
+            if (fromEdge < r) {
+                double d = r - fromEdge - 0.5;
+                inset = (int) Math.round(r - Math.sqrt(r * r - d * d));
+            }
+            double t = (px + 0.5 - px1) / (px2 - px1);
+            g.fill(px, py1 + inset, px + 1, py2 - inset, c(0xFF000000 | colorAt.applyAsInt(t)));
+        }
+        g.pose().popMatrix();
+    }
+
+    /** A rounded rectangle with a one-physical-pixel border. */
+    private void framed(GuiGraphicsExtractor g, float x1, float y1, float x2, float y2, float r, int border, int fill) {
+        round(g, x1, y1, x2, y2, r, border);
+        roundPx(g, Math.round(x1 * k) + 1, Math.round(y1 * k) + 1, Math.round(x2 * k) - 1, Math.round(y2 * k) - 1,
+            Math.round(r * k) - 1, fill);
     }
 
     /** A 1-px (physical) line from (x1, y1) to (x2, y2), one square per step. */
@@ -558,6 +679,42 @@ public class FlawzerGui extends Screen {
         int gr = Math.round(Mth.lerp(t, from >> 8 & 0xFF, to >> 8 & 0xFF));
         int b = Math.round(Mth.lerp(t, from & 0xFF, to & 0xFF));
         return a << 24 | r << 16 | gr << 8 | b;
+    }
+
+    /** {hue, saturation, value}, each 0 to 1, of an RGB colour. */
+    static float[] hsv(int rgb) {
+        float r = (rgb >> 16 & 0xFF) / 255f;
+        float gr = (rgb >> 8 & 0xFF) / 255f;
+        float b = (rgb & 0xFF) / 255f;
+        float max = Math.max(r, Math.max(gr, b));
+        float d = max - Math.min(r, Math.min(gr, b));
+        float h = 0f;
+        if (d > 0f) {
+            if (max == r) {
+                h = ((gr - b) / d) % 6f;
+            } else if (max == gr) {
+                h = (b - r) / d + 2f;
+            } else {
+                h = (r - gr) / d + 4f;
+            }
+            h /= 6f;
+            if (h < 0f) {
+                h += 1f;
+            }
+        }
+        return new float[]{h, max == 0f ? 0f : d / max, max};
+    }
+
+    /** Where a colour sits on the shade bar: 0 white, 0.5 the full hue, 1 black. */
+    static float shadeOf(float[] hsv) {
+        return hsv[2] >= 0.995f ? hsv[1] * 0.5f : 0.5f + (1f - hsv[2]) * 0.5f;
+    }
+
+    /** The colour at {@code shade} on the shade bar of {@code hue}. */
+    static int fromShade(float hue, float shade) {
+        float t = Mth.clamp(shade, 0f, 1f);
+        int rgb = t <= 0.5f ? Mth.hsvToRgb(hue, t * 2f, 1f) : Mth.hsvToRgb(hue, 1f, 1f - (t - 0.5f) * 2f);
+        return rgb & 0xFFFFFF;
     }
 
     private static double frac(double mx, double x1, double x2) {

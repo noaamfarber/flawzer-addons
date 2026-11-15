@@ -33,6 +33,7 @@ public class FlawzerGrimTests implements FabricClientGameTest {
         each(() -> leverTriggerbot(ctx));
         each(() -> terminalTriggerbot(ctx));
         each(() -> cauldronTriggerbot(ctx));
+        each(() -> dungeonBreaker(ctx));
         ctx.runOnClient(mc -> allOff());
     }
 
@@ -105,7 +106,10 @@ public class FlawzerGrimTests implements FabricClientGameTest {
 
     // ---------------------------------------------------------------------------------- terminal triggerbot
 
-    /** An "Inactive Terminal" armor stand two blocks ahead; the triggerbot opens it once and only once. */
+    /**
+     * A terminal two blocks ahead, built like Hypixel's: an "Inactive Terminal" stand with a "CLICK HERE" stand at its
+     * feet. The triggerbot right-clicks it once and only once while you keep looking at it.
+     */
     private void terminalTriggerbot(ClientGameTestContext ctx) {
         Scenario.run(ctx, "92-flawzer-grim-terminal",
                 (server, s) -> TestMap.on(server)
@@ -113,14 +117,16 @@ public class FlawzerGrimTests implements FabricClientGameTest {
                         .walls(3)
                         .survival()
                         .clearInventory()
-                        .command("summon minecraft:armor_stand 0.5 151 2.5 {CustomName:\"Inactive Terminal\",CustomNameVisible:1b,NoGravity:1b,Invulnerable:1b}")
+                        .command("summon minecraft:armor_stand 0.5 151.35 2.5 {CustomName:\"Inactive Terminal\",CustomNameVisible:1b,NoGravity:1b,Invulnerable:1b}")
+                        .command("summon minecraft:armor_stand 0.5 151 2.5 {CustomName:\"CLICK HERE\",CustomNameVisible:1b,NoGravity:1b,Invulnerable:1b}")
                         .spawn(0.5, 0.5, 0f)
                         .build(),
                 (server, s) -> {
                     ctx.runOnClient(mc -> allOff());
                     String target = ctx.computeOnClient(mc -> mc.hitResult instanceof EntityHitResult e
                             ? e.getEntity().getName().getString() : String.valueOf(mc.hitResult.getType()));
-                    check(s, target.equals("Inactive Terminal"), "premise: the crosshair is on " + target);
+                    check(s, target.equals("Inactive Terminal") || target.equals("CLICK HERE"),
+                            "premise: the crosshair is on " + target);
 
                     ctx.runOnClient(mc -> PacketTrace.start());
                     ctx.waitTicks(20);
@@ -191,6 +197,80 @@ public class FlawzerGrimTests implements FabricClientGameTest {
                 });
     }
 
+    // ------------------------------------------------------------------------------------- dungeon breaker
+
+    /**
+     * Three highlighted stone bricks in a row straight ahead, the player spawned looking at the first, holding a
+     * diamond pickaxe tagged DUNGEONBREAKER, in survival. The triggerbot holds left click and mines the first; the next
+     * one along the crosshair is then under it and also highlighted, so it mines that, then the third. The fourth brick
+     * is not highlighted and stays. Mining is vanilla mining with a held button, judged by the anticheat as such.
+     */
+    private void dungeonBreaker(ClientGameTestContext ctx) {
+        Scenario.run(ctx, "96-flawzer-grim-dungeonbreaker",
+                (server, s) -> TestMap.on(server)
+                        .platform(8)
+                        .walls(3)
+                        .fill(0, 152, 2, 0, 152, 5, "stone_bricks")
+                        .survival()
+                        .clearInventory()
+                        .command("item replace entity @p weapon.mainhand with minecraft:diamond_pickaxe"
+                                + "[custom_name=\"Dungeonbreaker\",custom_data={id:\"DUNGEONBREAKER\"}]")
+                        .spawn(0.5, 0.5, 0f, 0f)
+                        .build(),
+                (server, s) -> {
+                    ctx.runOnClient(mc -> {
+                        allOff();
+                        FlawzerConfig c = FlawzerConfig.INSTANCE;
+                        c.dungeonBreakerBlocks.clear();
+                        for (int z = 2; z <= 4; z++) {
+                            dev.flawzer.addons.feature.dungeons.DungeonBreaker.Block b =
+                                    new dev.flawzer.addons.feature.dungeons.DungeonBreaker.Block();
+                            b.x = 0;
+                            b.y = 152;
+                            b.z = z;
+                            b.color = 0xFF5555;
+                            c.dungeonBreakerBlocks.add(b);
+                        }
+                        c.dungeonBreakerHighlight = true;
+                        c.dungeonBreakerTriggerbot = true;
+                    });
+                    String target = ctx.computeOnClient(mc -> mc.hitResult instanceof BlockHitResult b
+                            ? b.getBlockPos().toShortString() : String.valueOf(mc.hitResult.getType()));
+                    String held = ctx.computeOnClient(mc -> mc.player.getMainHandItem().getHoverName().getString());
+                    check(s, target.equals("0, 152, 2") && held.equals("Dungeonbreaker"),
+                            "premise: crosshair on the first brick and holding the Dungeonbreaker; got " + target + ", " + held);
+
+                    ctx.runOnClient(mc -> PacketTrace.start());
+                    ctx.waitTicks(20);
+                    int off = PacketTrace.sent("player_action");
+                    check(s, off == 0, "control: " + off + " player_action with the feature off");
+
+                    ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.dungeonBreaker = true);
+                    int t = 0;
+                    while (t < 100 && !ctx.computeOnClient(mc -> mc.level.getBlockState(new BlockPos(0, 152, 4)).isAir())) {
+                        ctx.waitTick();
+                        t++;
+                    }
+                    ctx.waitTicks(10);
+                    ctx.runOnClient(mc -> PacketTrace.stop());
+                    String row = ctx.computeOnClient(mc -> {
+                        StringBuilder r = new StringBuilder();
+                        for (int z = 2; z <= 5; z++) {
+                            r.append(mc.level.getBlockState(new BlockPos(0, 152, z)).isAir() ? "air " : "brick ");
+                        }
+                        return r.toString().trim();
+                    });
+                    boolean stillHeld = ctx.computeOnClient(mc -> mc.options.keyAttack.isDown());
+                    s.log("dungeon breaker: " + t + " ticks to mine the three highlighted bricks; row now [" + row + "]; "
+                            + PacketTrace.sent("player_action") + " player_action, " + PacketTrace.sent("swing")
+                            + " swing; left click held afterwards: " + stillHeld);
+                    check(s, row.equals("air air air brick"), "expected the three highlighted bricks mined and the fourth left, got " + row);
+                    check(s, !stillHeld, "left click still held after the highlighted bricks were gone");
+                    ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.dungeonBreaker = false);
+                    s.assertDetectorWorks();
+                });
+    }
+
     // -------------------------------------------------------------------------------------------- helpers
 
     private static void allOff() {
@@ -198,6 +278,7 @@ public class FlawzerGrimTests implements FabricClientGameTest {
         c.leverTriggerbot = c.leverForGate = c.leverForDevice = false;
         c.relics = c.cauldronTriggerbot = c.relicRenderSpawnBox = false;
         c.terminals = c.terminalTriggerbot = c.terminalShowHitbox = false;
+        c.dungeonBreaker = false;
         FlawzerConfig.save();
     }
 
