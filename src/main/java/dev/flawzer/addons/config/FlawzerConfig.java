@@ -4,43 +4,69 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import dev.flawzer.addons.FlawzerAddons;
 import dev.flawzer.addons.feature.JumpRings;
-import net.fabricmc.loader.api.FabricLoader;
-
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import net.fabricmc.loader.api.FabricLoader;
 
-/** Simple JSON config stored at config/flawzer.json. Add new options as public fields. */
 public class FlawzerConfig {
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("flawzer.json");
-
     public static FlawzerConfig INSTANCE = new FlawzerConfig();
-
     public boolean infoHud = true;
     public boolean onlyOnSkyblock = true;
     public int hudX = 4;
     public int hudY = 4;
-
     public boolean jumpRings = true;
     public boolean showRings = true;
     public List<JumpRings.Ring> rings = new ArrayList<>();
-
+    public boolean bonzoRings = true;
     public boolean autoBonzo = true;
-    /** Pitch to aim at when using Bonzo's Staff: 90 = straight down. */
-    public float bonzoPitch = 90f;
+    /** AutoBonzo hotkey aim: a little ahead of your feet rather than straight down (90). */
+    public float bonzoPitch = 75.0F;
+    /** Extra ticks a bonzo ring starts the shot early, on top of the turn time (scaled by your speed). */
+    public int bonzoEarlyTicks = 2;
+    /** Ticks AutoBonzo takes to turn to the aim, and again to turn back (0 = instant snap). */
+    public int bonzoTurnTicks = 8;
+    /** Jump just before AutoBonzo fires (only when on the ground). */
+    public boolean bonzoJump = true;
+
+    // Dungeon features ported from kittycat (CC0). Defaults match kittycat: everything off.
+    public boolean leverTriggerbot = false;
+    public boolean leverForGate = false;
+    public boolean leverForDevice = false;
+
+    public boolean relics = false;
+    public boolean relicAura = false;
+    public boolean cauldronAura = false;
+    public boolean cauldronTriggerbot = false;
+    public boolean relicLook = false;
+    public double relicYawOffsetMin = 0.0;
+    public double relicYawOffsetMax = 0.0;
+    public double relicPitchOffsetMin = 0.0;
+    public double relicPitchOffsetMax = 0.0;
+    public double relicRotationSpeedMin = 165.0;
+    public double relicRotationSpeedMax = 245.0;
+    public boolean relicRenderSpawnBox = false;
+
+    public boolean terminals = false;
+    public boolean terminalTriggerbot = false;
+    public boolean terminalShowHitbox = false;
 
     public static void load() {
         if (Files.exists(FILE)) {
             try {
-                FlawzerConfig loaded = GSON.fromJson(Files.readString(FILE), FlawzerConfig.class);
-                if (loaded != null) INSTANCE = loaded;
-            } catch (Exception e) {
-                FlawzerAddons.LOGGER.error("Failed to read config, using defaults", e);
+                FlawzerConfig loaded = (FlawzerConfig)GSON.fromJson(Files.readString(FILE), FlawzerConfig.class);
+                if (loaded != null) {
+                    INSTANCE = loaded;
+                }
+            } catch (Exception var1) {
+                FlawzerAddons.LOGGER.error("Failed to read config, using defaults", var1);
             }
         }
+
         save();
     }
 
@@ -48,8 +74,8 @@ public class FlawzerConfig {
         try {
             Files.createDirectories(FILE.getParent());
             Files.writeString(FILE, GSON.toJson(INSTANCE));
-        } catch (IOException e) {
-            FlawzerAddons.LOGGER.error("Failed to save config", e);
+        } catch (IOException var1) {
+            FlawzerAddons.LOGGER.error("Failed to save config", var1);
         }
     }
 }
