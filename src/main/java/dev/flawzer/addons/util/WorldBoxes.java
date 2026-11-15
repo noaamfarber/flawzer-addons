@@ -5,8 +5,8 @@ import net.minecraft.gizmos.Gizmos;
 import net.minecraft.world.phys.AABB;
 
 /**
- * Through-walls boxes in the world, drawn with vanilla's gizmos so one call works on every supported version.
- * Call from a client tick: Minecraft collects gizmos made during its tick and draws them every frame until the next.
+ * Boxes in the world, drawn with vanilla's gizmos so one call works on every supported version. Call from a client
+ * tick: Minecraft collects gizmos made during its tick and draws them every frame until the next.
  */
 public final class WorldBoxes {
     public static final int GREEN = 0xFF00FF00;
@@ -15,9 +15,12 @@ public final class WorldBoxes {
     private WorldBoxes() {
     }
 
-    /** Outline in {@code argb}, filled with the same colour at half alpha (kittycat's default box look). */
+    /**
+     * Outline in {@code argb}, filled with the same colour at half alpha, hidden behind blocks: kittycat's
+     * {@code renderBoxBounds(aabb, color, depthTest = true)}.
+     */
     public static void draw(AABB box, int argb) {
         int fill = (argb & 0x00FFFFFF) | 0x80000000;
-        Gizmos.cuboid(box, GizmoStyle.strokeAndFill(argb, 2.5f, fill)).setAlwaysOnTop();
+        Gizmos.cuboid(box, GizmoStyle.strokeAndFill(argb, 2.5f, fill));
     }
 }

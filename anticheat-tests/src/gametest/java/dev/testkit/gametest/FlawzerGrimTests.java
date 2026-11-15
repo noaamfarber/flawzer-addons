@@ -15,7 +15,7 @@ import net.minecraft.world.phys.EntityHitResult;
 import java.util.Locale;
 
 /**
- * The dungeon features ported from kittycat, against GrimAC.
+ * The dungeon features ported from kittycat 1.0.0 (26.1.2), against GrimAC.
  *
  * <p>Every scenario first proves the feature did what it is for (the packet it sends, counted on the wire, and
  * where the server can say so, the server's own state), with a control where the feature is off, then runs the
@@ -25,7 +25,6 @@ import java.util.Locale;
  * <p>Run them all:  {@code ./gradlew runClientGameTest -Pscenario=flawzer-grim}
  */
 public class FlawzerGrimTests implements FabricClientGameTest {
-    private static final String MAXOR = "tellraw @a \"[BOSS] Maxor: WELL! WELL! WELL! LOOK WHO'S HERE!\"";
     private static final String GIVE_RED_RELIC =
         "item replace entity @p weapon.mainhand with minecraft:player_head[custom_name=\"Corrupted Red Relic\"]";
 
@@ -33,10 +32,7 @@ public class FlawzerGrimTests implements FabricClientGameTest {
     public void runTest(ClientGameTestContext ctx) {
         each(() -> leverTriggerbot(ctx));
         each(() -> terminalTriggerbot(ctx));
-        each(() -> relicAura(ctx));
-        each(() -> cauldronAura(ctx));
         each(() -> cauldronTriggerbot(ctx));
-        each(() -> relicLook(ctx));
         ctx.runOnClient(mc -> allOff());
     }
 
@@ -149,59 +145,6 @@ public class FlawzerGrimTests implements FabricClientGameTest {
                 });
     }
 
-    // ------------------------------------------------------------------------------------------ relic aura
-
-    /**
-     * A relic armor stand two blocks <b>behind</b> the player, which keeps its head (DisabledSlots), so the aura
-     * turns round to it and then keeps clicking it, every 4 ticks, for the rest of 40 ticks: the worst case. On
-     * Hypixel the stand goes after the first click.
-     */
-    private void relicAura(ClientGameTestContext ctx) {
-        Scenario.run(ctx, "93-flawzer-grim-relic-aura",
-                (server, s) -> TestMap.on(server)
-                        .platform(8)
-                        .walls(3)
-                        .survival()
-                        .clearInventory()
-                        .command("summon minecraft:armor_stand 0.5 151 -1.5 {NoGravity:1b,Invulnerable:1b,DisabledSlots:4144959,"
-                                + "equipment:{head:{id:\"minecraft:player_head\",count:1,components:{\"minecraft:custom_name\":\"Corrupted Red Relic\"}}}}")
-                        .spawn(0.5, 0.5, 0f)
-                        .build(),
-                (server, s) -> {
-                    ctx.runOnClient(mc -> allOff());
-                    boolean relic = ctx.computeOnClient(mc -> {
-                        for (var e : mc.level.entitiesForRendering()) {
-                            if (e instanceof ArmorStand a && a.distanceToSqr(mc.player) < 20.25
-                                    && a.getItemBySlot(net.minecraft.world.entity.EquipmentSlot.HEAD).getDisplayName().getString().contains("Relic")) {
-                                return true;
-                            }
-                        }
-                        return false;
-                    });
-                    check(s, relic, "premise: no relic armor stand within 4.5 blocks on the client");
-
-                    ctx.runOnClient(mc -> {
-                        FlawzerConfig.INSTANCE.relicAura = true;
-                        FlawzerConfig.INSTANCE.relics = true;
-                    });
-                    ctx.runOnClient(mc -> PacketTrace.start());
-                    ctx.waitTicks(20);
-                    int before = PacketTrace.sent("interact");
-                    check(s, before == 0, "control: the aura clicked " + before + " times before Maxor's line");
-
-                    server.command(MAXOR);
-                    ctx.waitTicks(40);
-                    ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.relicAura = false);
-                    ctx.runOnClient(mc -> PacketTrace.stop());
-                    int clicks = PacketTrace.sent("interact");
-                    s.log("relic aura in the boss for 40 ticks: " + clicks + " interact, max "
-                            + PacketTrace.maxPerTick("interact") + " in one tick");
-                    // A half turn takes at most 0.9 s (18 ticks); then one click every 4 ticks.
-                    check(s, clicks >= 3, "the aura sent only " + clicks + " interact in 40 ticks");
-                    s.assertDetectorWorks();
-                });
-    }
-
     // ----------------------------------------------------------------------------------------------- cauldron
 
     /** The red cauldron at its F7 spot (51, 7, 42). Placements are refused there, as a server would. */
@@ -218,55 +161,6 @@ public class FlawzerGrimTests implements FabricClientGameTest {
                 .spawn(51.5, 45.5, 180f, pitch);
     }
 
-    /** Holding the red relic within 6 blocks of its cauldron, looking up and away: the aura turns to it, then uses it. */
-    private void cauldronAura(ClientGameTestContext ctx) {
-        Scenario.run(ctx, "94-flawzer-grim-cauldron-aura",
-                (server, s) -> cauldronMap(server, -20f).build(),
-                (server, s) -> {
-                    ctx.runOnClient(mc -> allOff());
-                    String held = ctx.computeOnClient(mc -> mc.player.getMainHandItem().getHoverName().getString());
-                    check(s, held.equals("Corrupted Red Relic"), "premise: holding '" + held + "'");
-                    String looking = ctx.computeOnClient(mc -> String.valueOf(mc.hitResult.getType()));
-                    s.log("holding the red relic, crosshair on " + looking + " (not the cauldron)");
-
-                    server.command(MAXOR);
-                    ctx.waitTicks(10);
-                    ctx.runOnClient(mc -> PacketTrace.start());
-                    ctx.runOnClient(mc -> {
-                        FlawzerConfig.INSTANCE.cauldronAura = true;
-                        FlawzerConfig.INSTANCE.relics = true;
-                    });
-                    // The server refuses the placement but never resends the hand slot, so after each click the
-                    // client thinks the relic is gone and the aura (rightly) stops. Hand it back every 8 ticks so the
-                    // run measures repeated aimed clicks, not just the first. The server still thinks the relic is in
-                    // hand, so giving the same item sends nothing: empty the slot for a tick first, then give it back.
-                    for (int t = 4; t <= 40; t += 4) {
-                        ctx.waitTicks(4);
-                        if (t % 8 == 0) {
-                            server.command("item replace entity @p weapon.mainhand with minecraft:air");
-                            ctx.waitTick();
-                            server.command(GIVE_RED_RELIC);
-                        }
-                        int tick = t;
-                        s.log(ctx.computeOnClient(mc -> String.format(Locale.ROOT,
-                                "t%2d hand='%s' x%d crosshair=%s rotating=%s front=%s yaw=%.1f pitch=%.1f",
-                                tick, mc.player.getMainHandItem().getHoverName().getString(),
-                                mc.player.getMainHandItem().getCount(),
-                                mc.hitResult instanceof BlockHitResult b ? b.getBlockPos().toShortString() : String.valueOf(mc.hitResult.getType()),
-                                dev.flawzer.addons.util.RotationUtils.isRotating(),
-                                mc.level.getBlockState(new BlockPos(51, 7, 43)).getBlock().getName().getString(),
-                                mc.player.getYRot(), mc.player.getXRot())));
-                    }
-                    ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.cauldronAura = false);
-                    ctx.runOnClient(mc -> PacketTrace.stop());
-                    int on = PacketTrace.sent("use_item_on");
-                    int use = PacketTrace.sent("use_item");
-                    s.log("cauldron aura 40 ticks: " + on + " use_item_on, " + use + " use_item, " + PacketTrace.sent("swing") + " swing");
-                    check(s, on >= 4, "the aura sent only " + on + " use_item_on in 40 ticks with the relic handed back 5 times");
-                    s.assertDetectorWorks();
-                });
-    }
-
     /** Spawned looking at the red cauldron: nothing until the pick-up message, then exactly one right-click. */
     private void cauldronTriggerbot(ClientGameTestContext ctx) {
         Scenario.run(ctx, "95-flawzer-grim-cauldron-trigger",
@@ -277,7 +171,6 @@ public class FlawzerGrimTests implements FabricClientGameTest {
                             ? b.getBlockPos().toShortString() : String.valueOf(mc.hitResult.getType()));
                     check(s, target.equals("51, 7, 42"), "premise: the crosshair is on " + target + ", not the cauldron");
 
-                    server.command(MAXOR);
                     ctx.runOnClient(mc -> {
                         FlawzerConfig.INSTANCE.cauldronTriggerbot = true;
                         FlawzerConfig.INSTANCE.relics = true;
@@ -298,74 +191,12 @@ public class FlawzerGrimTests implements FabricClientGameTest {
                 });
     }
 
-    // ------------------------------------------------------------------------------------------ relic look
-
-    /**
-     * The red relic at its F7 spot; the player right-clicks it by hand. Relic Look then turns toward the red
-     * cauldron (51, 7.7, 42.8), steering the movement keys, and holds forward once it gets there.
-     */
-    private void relicLook(ClientGameTestContext ctx) {
-        Scenario.run(ctx, "96-flawzer-grim-relic-look",
-                (server, s) -> TestMap.on(server)
-                        .platform(36, 6, 51, 20)
-                        .walls(3)
-                        .survival()
-                        .clearInventory()
-                        .command("summon minecraft:armor_stand 21.5 7 60.5 {NoGravity:1b,Invulnerable:1b,"
-                                + "equipment:{head:{id:\"minecraft:player_head\",count:1,components:{\"minecraft:custom_name\":\"Corrupted Red Relic\"}}}}")
-                        .spawn(21.5, 62.5, 180f, 20f)
-                        .build(),
-                (server, s) -> {
-                    ctx.runOnClient(mc -> {
-                        allOff();
-                        FlawzerConfig.INSTANCE.relicRotationSpeedMin = 165;
-                        FlawzerConfig.INSTANCE.relicRotationSpeedMax = 245;
-                        FlawzerConfig.INSTANCE.relicLook = true;
-                        FlawzerConfig.INSTANCE.relics = true;
-                    });
-                    String target = ctx.computeOnClient(mc -> mc.hitResult instanceof EntityHitResult e
-                            ? e.getEntity().getType().toShortString() : String.valueOf(mc.hitResult.getType()));
-                    check(s, target.equals("armor_stand"), "premise: the crosshair is on " + target + ", not the relic");
-                    double[] start = s.playerPosition();
-                    double startDist = Math.hypot(51 - start[0], 42.8 - start[2]);
-
-                    ctx.runOnClient(mc -> PacketTrace.start());
-                    ctx.getInput().pressKey(o -> o.keyUse);
-                    float lastYaw = ctx.computeOnClient(mc -> mc.player.getYRot());
-                    float biggestStep = 0;
-                    for (int t = 0; t < 30; t++) {
-                        ctx.waitTick();
-                        float yaw = ctx.computeOnClient(mc -> mc.player.getYRot());
-                        biggestStep = Math.max(biggestStep, Math.abs(net.minecraft.util.Mth.wrapDegrees(yaw - lastYaw)));
-                        lastYaw = yaw;
-                    }
-                    boolean forward = ctx.computeOnClient(mc -> mc.options.keyUp.isDown());
-                    ctx.waitTicks(30);
-                    ctx.runOnClient(mc -> mc.options.keyUp.setDown(false));
-                    ctx.runOnClient(mc -> PacketTrace.stop());
-
-                    double[] end = s.playerPosition();
-                    double endDist = Math.hypot(51 - end[0], 42.8 - end[2]);
-                    float wantYaw = (float) Math.toDegrees(Math.atan2(-(51 - end[0]), 42.8 - end[2]));
-                    float yawError = Math.abs(net.minecraft.util.Mth.wrapDegrees(lastYaw - wantYaw));
-                    s.log(String.format(Locale.ROOT, "interact sent: %d; yaw %.1f vs %.1f toward the cauldron (off by %.1f), "
-                                    + "biggest turn in one tick %.1f, forward held after the turn: %s, distance %.1f -> %.1f",
-                            PacketTrace.sent("interact"), lastYaw, wantYaw, yawError, biggestStep, forward, startDist, endDist));
-                    check(s, PacketTrace.sent("interact") >= 1, "the right-click on the relic sent no interact");
-                    check(s, yawError < 10, "did not end up facing the cauldron (off by " + yawError + ")");
-                    check(s, forward, "forward was not held after the turn");
-                    check(s, startDist - endDist > 4, "walked only " + (startDist - endDist) + " blocks toward the cauldron");
-                    s.assertDetectorWorks();
-                });
-    }
-
     // -------------------------------------------------------------------------------------------- helpers
 
     private static void allOff() {
         FlawzerConfig c = FlawzerConfig.INSTANCE;
         c.leverTriggerbot = c.leverForGate = c.leverForDevice = false;
-        c.relics = c.relicAura = c.cauldronAura = c.cauldronTriggerbot = c.relicLook = c.relicRenderSpawnBox = false;
-        c.relicYawOffsetMin = c.relicYawOffsetMax = c.relicPitchOffsetMin = c.relicPitchOffsetMax = 0;
+        c.relics = c.cauldronTriggerbot = c.relicRenderSpawnBox = false;
         c.terminals = c.terminalTriggerbot = c.terminalShowHitbox = false;
         FlawzerConfig.save();
     }

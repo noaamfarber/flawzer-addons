@@ -11,12 +11,15 @@ import dev.flawzer.addons.feature.JumpRings;
 import dev.flawzer.addons.feature.dungeons.LeverTriggerbot;
 import dev.flawzer.addons.feature.dungeons.Relics;
 import dev.flawzer.addons.feature.dungeons.Terminals;
+import dev.flawzer.addons.feature.visuals.StarMobHighlighter;
 import dev.flawzer.addons.gui.FlawzerGui;
+import dev.flawzer.addons.util.DungeonRun;
 import dev.flawzer.addons.util.SkyblockState;
 import java.util.List;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
 import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientEntityEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.EndTick;
@@ -54,6 +57,8 @@ public class FlawzerAddons implements ClientModInitializer {
             // Boxes are made during the tick so Minecraft draws them every frame until the next one.
             Terminals.renderTick(client);
             Relics.renderTick();
+            DungeonRun.onClientTick(client);
+            StarMobHighlighter.tick(client);
             while (menuKey.consumeClick()) {
                 if (Compat.screen(client) == null) {
                     pendingScreen = new FlawzerGui(null);
@@ -65,16 +70,17 @@ public class FlawzerAddons implements ClientModInitializer {
             }
         });
         ClientReceiveMessageEvents.GAME.register((message, overlay) -> {
+            // ZACA reads lines as they reach the chat window, so not the action bar.
+            if (!overlay) {
+                DungeonRun.onChatLine(message);
+            }
             String unformatted = ChatFormatting.stripFormatting(message.getString());
             if (unformatted != null) {
-                SkyblockState.onChat(unformatted);
                 Relics.handleChat(unformatted);
             }
         });
-        ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register((client, level) -> {
-            SkyblockState.onLevelChange();
-            Relics.onLevelChange();
-        });
+        ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register((client, level) -> Relics.onLevelChange());
+        ClientEntityEvents.ENTITY_LOAD.register((entity, level) -> StarMobHighlighter.onEntityLoad(entity));
         ClientCommandRegistrationCallback.EVENT
             .register(
                 (ClientCommandRegistrationCallback)(dispatcher, registryAccess) -> dispatcher.register(
@@ -148,6 +154,12 @@ public class FlawzerAddons implements ClientModInitializer {
                         )
                 )
             );
+        // Short alias for the menu.
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
+            dispatcher.register(Compat.literal("fa").executes(ctx -> {
+                pendingScreen = new FlawzerGui(null);
+                return 1;
+            })));
         LOGGER.info("Flawzer Addons client loaded");
     }
 
