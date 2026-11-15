@@ -19,24 +19,8 @@ public final class SkyblockState {
     private static String dungeonFloor;
     private static List<String> sidebar = List.of();
     private static int ticks;
-    /** Set by Maxor's opening line, cleared on any world change (kittycat's LocationUtils.inF7Boss). */
-    private static boolean inF7Boss;
 
     private SkyblockState() {
-    }
-
-    public static void onChat(String unformatted) {
-        if (unformatted.contains("[BOSS] Maxor: WELL! WELL! WELL! LOOK WHO'S HERE!")) {
-            inF7Boss = true;
-        }
-    }
-
-    public static void onLevelChange() {
-        inF7Boss = false;
-    }
-
-    public static boolean isInF7Boss() {
-        return inF7Boss;
     }
 
     public static void tick(Minecraft mc) {

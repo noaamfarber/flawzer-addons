@@ -33,27 +33,25 @@ public class FlawzerConfig {
     /** Jump just before AutoBonzo fires (only when on the ground). */
     public boolean bonzoJump = true;
 
-    // Dungeon features ported from kittycat (CC0). Defaults match kittycat: everything off.
+    // Dungeon features ported from kittycat 1.0.0 for 26.1.2 (CC0). Defaults match kittycat: everything off.
     public boolean leverTriggerbot = false;
     public boolean leverForGate = false;
     public boolean leverForDevice = false;
 
     public boolean relics = false;
-    public boolean relicAura = false;
-    public boolean cauldronAura = false;
     public boolean cauldronTriggerbot = false;
-    public boolean relicLook = false;
-    public double relicYawOffsetMin = 0.0;
-    public double relicYawOffsetMax = 0.0;
-    public double relicPitchOffsetMin = 0.0;
-    public double relicPitchOffsetMax = 0.0;
-    public double relicRotationSpeedMin = 165.0;
-    public double relicRotationSpeedMax = 245.0;
     public boolean relicRenderSpawnBox = false;
 
     public boolean terminals = false;
     public boolean terminalTriggerbot = false;
     public boolean terminalShowHitbox = false;
+
+    // ZACA's Star Mob Highlighter, tracer part. Defaults match ZACA (feature and tracer on, tracers at 2 left).
+    public boolean starMobHighlighter = true;
+    public boolean starTracer = true;
+    public int starTracerAt = 2;
+    public boolean starHealthColors = false;
+    public boolean starDepthCheck = false;
 
     public static void load() {
         if (Files.exists(FILE)) {
