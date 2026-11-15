@@ -6,8 +6,8 @@ import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import dev.flawzer.addons.compat.Compat;
 import dev.flawzer.addons.config.FlawzerConfig;
 import dev.flawzer.addons.feature.AutoBonzo;
-import dev.flawzer.addons.feature.InfoHud;
 import dev.flawzer.addons.feature.JumpRings;
+import dev.flawzer.addons.feature.dungeons.DungeonBreaker;
 import dev.flawzer.addons.feature.dungeons.LeverTriggerbot;
 import dev.flawzer.addons.feature.dungeons.Relics;
 import dev.flawzer.addons.feature.dungeons.Terminals;
@@ -39,7 +39,7 @@ public class FlawzerAddons implements ClientModInitializer {
     public void onInitializeClient() {
         FlawzerConfig.load();
         AutoBonzo.register();
-        InfoHud.register();
+        // The Info HUD (the General category) is off for now: it is not registered.
         KeyMapping menuKey = Compat.registerKey(new KeyMapping("key.flawzer.open_menu", InputConstants.KEY_RSHIFT, AutoBonzo.CATEGORY));
         // Anything that moves, aims or uses an item runs at the START of the tick, before the player ticks and
         // sends this tick's movement packet. Doing it at the end puts the action after that packet, which the
@@ -51,14 +51,17 @@ public class FlawzerAddons implements ClientModInitializer {
             Relics.tick(client);
             Terminals.tick(client);
             LeverTriggerbot.tick(client);
+            DungeonBreaker.tick(client);
         });
         ClientTickEvents.END_CLIENT_TICK.register((EndTick)client -> {
             SkyblockState.tick(client);
             // Boxes are made during the tick so Minecraft draws them every frame until the next one.
+            JumpRings.renderTick(client);
             Terminals.renderTick(client);
             Relics.renderTick();
             DungeonRun.onClientTick(client);
             StarMobHighlighter.tick(client);
+            DungeonBreaker.renderTick(client);
             while (menuKey.consumeClick()) {
                 if (Compat.screen(client) == null) {
                     pendingScreen = new FlawzerGui(null);
@@ -81,86 +84,70 @@ public class FlawzerAddons implements ClientModInitializer {
         });
         ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register((client, level) -> Relics.onLevelChange());
         ClientEntityEvents.ENTITY_LOAD.register((entity, level) -> StarMobHighlighter.onEntityLoad(entity));
-        ClientCommandRegistrationCallback.EVENT
-            .register(
-                (ClientCommandRegistrationCallback)(dispatcher, registryAccess) -> dispatcher.register(
-                    (LiteralArgumentBuilder)((LiteralArgumentBuilder)Compat.literal("flawzer").executes(ctx -> {
-                            pendingScreen = new FlawzerGui(null);
-                            return 1;
-                        }))
-                        .then(
-                            ((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)((LiteralArgumentBuilder)Compat.literal("ring")
-                                                .then(
-                                                    ((LiteralArgumentBuilder)Compat.literal("add")
-                                                            .executes(ctx -> addRing((FabricClientCommandSource)ctx.getSource(), 3.0)))
-                                                        .then(
-                                                            Compat.argument("radius", DoubleArgumentType.doubleArg(0.5, 50.0))
-                                                                .executes(
-                                                                    ctx -> addRing(
-                                                                        (FabricClientCommandSource)ctx.getSource(), DoubleArgumentType.getDouble(ctx, "radius")
-                                                                    )
-                                                                )
-                                                        )
-                                                ))
-                                            .then(
-                                                ((LiteralArgumentBuilder)Compat.literal("bonzo")
-                                                        .executes(ctx -> addBonzoRing((FabricClientCommandSource)ctx.getSource(), 1.0)))
-                                                    .then(
-                                                        Compat.argument("radius", DoubleArgumentType.doubleArg(0.5, 50.0))
-                                                            .executes(
-                                                                ctx -> addBonzoRing(
-                                                                    (FabricClientCommandSource)ctx.getSource(), DoubleArgumentType.getDouble(ctx, "radius")
-                                                                )
-                                                            )
-                                                    )
-                                            ))
-                                        .then(Compat.literal("remove").executes(ctx -> removeRing((FabricClientCommandSource)ctx.getSource()))))
-                                    .then(Compat.literal("clear").executes(ctx -> {
-                                        int n = FlawzerConfig.INSTANCE.rings.size();
-                                        FlawzerConfig.INSTANCE.rings.clear();
-                                        FlawzerConfig.save();
-                                        msg((FabricClientCommandSource)ctx.getSource(), "Removed " + n + " rings");
-                                        return 1;
-                                    })))
-                                .then(
-                                    Compat.literal("list")
-                                        .executes(
-                                            ctx -> {
-                                                List<JumpRings.Ring> rings = FlawzerConfig.INSTANCE.rings;
-                                                msg((FabricClientCommandSource)ctx.getSource(), rings.size() + " rings:");
-
-                                                for (int i = 0; i < rings.size(); i++) {
-                                                    JumpRings.Ring r = rings.get(i);
-                                                    String aim = r.isBonzo() ? String.format("  yaw=%.1f pitch=%.1f", r.yaw, r.pitch) : "";
-                                                    msg(
-                                                        (FabricClientCommandSource)ctx.getSource(),
-                                                        String.format(
-                                                            " #%d %s  %.1f %.1f %.1f  r=%.1f%s",
-                                                            i,
-                                                            r.isBonzo() ? "bonzo" : "jump",
-                                                            r.x,
-                                                            r.y,
-                                                            r.z,
-                                                            r.radius,
-                                                            aim
-                                                        )
-                                                    );
-                                                }
-
-                                                return 1;
-                                            }
-                                        )
-                                )
-                        )
-                )
-            );
-        // Short alias for the menu.
-        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) ->
-            dispatcher.register(Compat.literal("fa").executes(ctx -> {
-                pendingScreen = new FlawzerGui(null);
-                return 1;
-            })));
+        // /fb opens the menu; /flawzer is the long name. Both carry every subcommand.
+        ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
+            for (String name : List.of("fb", "flawzer")) {
+                dispatcher.register(Compat.literal(name)
+                    .executes(ctx -> {
+                        pendingScreen = new FlawzerGui(null);
+                        return 1;
+                    })
+                    .then(DungeonBreaker.blocksCommand())
+                    .then(ringCommand())
+                    .then(Compat.literal("p3")
+                        .executes(ctx -> p3Help(ctx.getSource()))
+                        .then(Compat.literal("clear").executes(ctx -> clearP3(ctx.getSource())))));
+            }
+        });
         LOGGER.info("Flawzer Addons client loaded");
+    }
+
+    /** {@code ring add [radius] | bonzo [radius] | remove | clear | list}. */
+    private static LiteralArgumentBuilder<FabricClientCommandSource> ringCommand() {
+        return Compat.literal("ring")
+            .then(Compat.literal("add")
+                .executes(ctx -> addRing(ctx.getSource(), 3.0))
+                .then(Compat.argument("radius", DoubleArgumentType.doubleArg(0.5, 50.0))
+                    .executes(ctx -> addRing(ctx.getSource(), DoubleArgumentType.getDouble(ctx, "radius")))))
+            .then(Compat.literal("bonzo")
+                .executes(ctx -> addBonzoRing(ctx.getSource(), 1.0))
+                .then(Compat.argument("radius", DoubleArgumentType.doubleArg(0.5, 50.0))
+                    .executes(ctx -> addBonzoRing(ctx.getSource(), DoubleArgumentType.getDouble(ctx, "radius")))))
+            .then(Compat.literal("remove").executes(ctx -> removeRing(ctx.getSource())))
+            .then(Compat.literal("clear").executes(ctx -> clearP3(ctx.getSource())))
+            .then(Compat.literal("list").executes(ctx -> listRings(ctx.getSource())));
+    }
+
+    private static int p3Help(FabricClientCommandSource src) {
+        msg(src, "P3 rings (" + FlawzerConfig.INSTANCE.rings.size() + "):");
+        msg(src, " /fb ring add [radius] §7- jump ring where you stand");
+        msg(src, " /fb ring bonzo [radius] §7- bonzo ring, aimed where you look");
+        msg(src, " /fb ring remove | list");
+        msg(src, " /fb p3 clear §7- remove every jump and bonzo ring");
+        return 1;
+    }
+
+    /** The P3 config: every jump and bonzo ring. */
+    private static int clearP3(FabricClientCommandSource src) {
+        List<JumpRings.Ring> rings = FlawzerConfig.INSTANCE.rings;
+        int bonzo = (int) rings.stream().filter(JumpRings.Ring::isBonzo).count();
+        int jump = rings.size() - bonzo;
+        rings.clear();
+        FlawzerConfig.save();
+        msg(src, "Cleared the P3 config: removed " + jump + " jump and " + bonzo + " bonzo ring(s)");
+        return 1;
+    }
+
+    private static int listRings(FabricClientCommandSource src) {
+        List<JumpRings.Ring> rings = FlawzerConfig.INSTANCE.rings;
+        msg(src, rings.size() + " rings:");
+        for (int i = 0; i < rings.size(); i++) {
+            JumpRings.Ring r = rings.get(i);
+            String aim = r.isBonzo() ? String.format("  yaw=%.1f pitch=%.1f", r.yaw, r.pitch) : "";
+            msg(src, String.format(" #%d %s  %.1f %.1f %.1f  r=%.1f%s", i, r.isBonzo() ? "bonzo" : "jump",
+                r.x, r.y, r.z, r.radius, aim));
+        }
+        return 1;
     }
 
     private static int addRing(FabricClientCommandSource src, double radius) {
@@ -195,6 +182,6 @@ public class FlawzerAddons implements ClientModInitializer {
     }
 
     private static void msg(FabricClientCommandSource src, String text) {
-        src.sendFeedback(Component.literal("§b[Flawzer] §f" + text));
+        src.sendFeedback(Component.literal("§b[FA] §f" + text));
     }
 }

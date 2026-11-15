@@ -32,14 +32,13 @@ import net.minecraft.world.scores.Objective;
  * in the dungeon room you are standing in (during the clear), draws a tracer to each of them.
  *
  * <p>Starred mobs are found the way ZACA does: a named armor stand whose name has a star, paired with the nearest
- * living mob under it. The tracer is coloured by the mob's health (green full, red low) or a fixed colour. ZACA's
+ * living mob under it. The tracer is coloured by the mob's health (green full, red low) or a chosen colour, and drawn
+ * at a chosen width (ZACA's defaults: orange, 2). ZACA's
  * outline, fill and Shadow Assassin parts are not ported.
  */
 public final class StarMobHighlighter {
     private static final Pattern HEALTH = Pattern.compile("([\\d.,]+)([kKmMbB]?)(?:/([\\d.,]+)([kKmMbB]?))?❤");
     private static final String STAR = "✯";
-    /** ZACA's default fixed colour (its colour setting), used when health colours are off. */
-    private static final int COLOR = 0xFFAA00;
 
     private static final class StarredMob {
         int standId;
@@ -109,7 +108,8 @@ public final class StarMobHighlighter {
             return;
         }
         Map<Integer, Integer> tracers = new HashMap<>();
-        int fixed = Math.max(0, COLOR);
+        // The fixed colour (ZACA's colour setting), used when health colours are off.
+        int fixed = c.starTracerColor & 0xFFFFFF;
 
         for (Entity entity : level.entitiesForRendering()) {
             if (entity instanceof ArmorStand stand && stand.hasCustomName()) {
@@ -161,10 +161,11 @@ public final class StarMobHighlighter {
         }
         // Made once per tick and drawn until the next, so use where things are this tick.
         float partialTick = 1.0f;
+        float width = Mth.clamp(FlawzerConfig.INSTANCE.starTracerWidth, 1.0f, 10.0f);
         for (Map.Entry<Integer, Integer> entry : targets.entrySet()) {
             if (level.getEntity(entry.getKey()) instanceof LivingEntity mob && mob.isAlive() && !mob.isRemoved()) {
                 line(mc, mob.getPosition(partialTick).add(0.0, mob.getBbHeight() / 2.0, 0.0), 0xFF000000 | entry.getValue(),
-                    2.0f, !FlawzerConfig.INSTANCE.starDepthCheck);
+                    width, !FlawzerConfig.INSTANCE.starDepthCheck);
             }
         }
     }

@@ -146,7 +146,7 @@ public final class AutoBonzo {
     private static boolean switchToStaff(LocalPlayer p) {
         int slot = findStaff(p);
         if (slot < 0) {
-            Compat.actionBar(p, Component.literal("§c[Flawzer] No Bonzo's Staff in your hotbar"));
+            Compat.actionBar(p, Component.literal("§c[FA] No Bonzo's Staff in your hotbar"));
             return false;
         }
         savedSlot = p.getInventory().getSelectedSlot();

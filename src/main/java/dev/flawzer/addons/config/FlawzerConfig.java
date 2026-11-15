@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import dev.flawzer.addons.FlawzerAddons;
 import dev.flawzer.addons.feature.JumpRings;
+import dev.flawzer.addons.feature.dungeons.DungeonBreaker;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,7 +22,11 @@ public class FlawzerConfig {
     public int hudY = 4;
     public boolean jumpRings = true;
     public boolean showRings = true;
+    /** Ring line colours (RGB). */
+    public int jumpRingColor = 0x55FFFF;
+    public int bonzoRingColor = 0xFFAA00;
     public List<JumpRings.Ring> rings = new ArrayList<>();
+    /** Bonzo rings fire Auto Bonzo, so they need Auto Bonzo on as well. */
     public boolean bonzoRings = true;
     public boolean autoBonzo = true;
     /** AutoBonzo hotkey aim: a little ahead of your feet rather than straight down (90). */
@@ -46,12 +51,22 @@ public class FlawzerConfig {
     public boolean terminalTriggerbot = false;
     public boolean terminalShowHitbox = false;
 
+    // Dungeon Breaker: off by default; once on, its triggerbot and highlights both work.
+    public boolean dungeonBreaker = false;
+    public boolean dungeonBreakerTriggerbot = true;
+    public boolean dungeonBreakerHighlight = true;
+    public List<DungeonBreaker.Block> dungeonBreakerBlocks = new ArrayList<>();
+
     // ZACA's Star Mob Highlighter, tracer part. Defaults match ZACA (feature and tracer on, tracers at 2 left).
     public boolean starMobHighlighter = true;
     public boolean starTracer = true;
     public int starTracerAt = 2;
     public boolean starHealthColors = false;
     public boolean starDepthCheck = false;
+    /** Tracer line width; ZACA draws them at 2. */
+    public float starTracerWidth = 2.0F;
+    /** Tracer colour (RGB) while Health colours is off; ZACA's default is this orange. */
+    public int starTracerColor = 0xFFAA00;
 
     public static void load() {
         if (Files.exists(FILE)) {
