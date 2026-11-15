@@ -1,0 +1,12 @@
+{
+  "required": true,
+  "package": "dev.flawzer.addons.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "GameRendererMixin",
+    "MultiPlayerGameModeMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}
