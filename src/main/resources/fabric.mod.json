@@ -6,6 +6,7 @@
   "description": "Client-side Hypixel SkyBlock helpers.",
   "authors": ["Flawzer"],
   "license": "All-Rights-Reserved",
+  "icon": "assets/flawzer/icon.png",
   "environment": "client",
   "entrypoints": {
     "client": ["dev.flawzer.addons.FlawzerAddons"]
