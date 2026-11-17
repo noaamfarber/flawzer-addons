@@ -14,6 +14,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.phys.Vec3;
 
 /** Minecraft 26.2+ implementation of the calls whose names change between versions. */
 public final class Compat {
@@ -51,5 +52,10 @@ public final class Compat {
     /** True when the player has hidden the HUD with F1 (26.2+ skips HUD rendering itself). */
     public static boolean hudHidden(Minecraft mc) {
         return false;
+    }
+
+    /** Where the camera is this frame (first person: the eyes). */
+    public static Vec3 cameraPos(Minecraft mc) {
+        return mc.gameRenderer.mainCamera().position();
     }
 }

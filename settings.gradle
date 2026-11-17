@@ -8,7 +8,9 @@ pluginManagement {
 rootProject.name = 'flawzer-addons'
 
 // One subproject per supported Minecraft version; all share the code in src/.
+// Folders without a gradle.properties (e.g. leftover build output of a dropped version) are skipped.
 file('versions').eachDir { dir ->
+    if (!new File(dir, 'gradle.properties').exists()) return
     include dir.name
     project(":${dir.name}").projectDir = dir
 }

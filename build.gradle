@@ -1,36 +1,34 @@
 plugins {
-    // Loom ships two plugins: '-remap' for obfuscated versions (1.21.x) and the plain one for 26.x+.
+    // 26.x ships unobfuscated, so the plain Loom plugin is used (no mappings, no remapJar).
     id 'net.fabricmc.fabric-loom' version "${loom_version}" apply false
 }
 
 subprojects {
     def mc = project.property('minecraft_version') as String
-    def obfuscated = mc.startsWith('1.')
     def javaVersion = (project.property('java_version') as String).toInteger()
 
-    apply plugin: obfuscated ? 'net.fabricmc.fabric-loom-remap' : 'net.fabricmc.fabric-loom'
+    apply plugin: 'net.fabricmc.fabric-loom'
 
     version = "${project.mod_version}+mc${mc}"
     group = project.maven_group
     base { archivesName = project.archives_base_name }
 
-    // Shared code from src/main, plus the Compat layer for this version's family (src/mc1_21, src/mc26_1, ...).
+    // Shared code from src/main, plus the Compat layer for this version's family (src/mc26_1, src/mc26_2, ...).
     def family = project.property('compat_family')
     sourceSets.main {
         java.srcDirs = [rootProject.file('src/main/java'), rootProject.file("src/${family}/java"), file('src/main/java')]
         resources.srcDirs = [rootProject.file('src/main/resources'), file('src/main/resources')]
     }
 
+    // KeyMapping.clickCount, used by the dungeon triggerbots to right-click the way the player does.
+    loom {
+        accessWidenerPath = rootProject.file('src/main/resources/flawzer.accesswidener')
+    }
+
     dependencies {
         minecraft "com.mojang:minecraft:${mc}"
-        if (obfuscated) {
-            mappings loom.officialMojangMappings()
-            modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-            modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-        } else {
-            implementation "net.fabricmc:fabric-loader:${project.loader_version}"
-            implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
-        }
+        implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+        implementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_api_version}"
     }
 
     processResources {
@@ -45,9 +43,8 @@ subprojects {
     }
 
     // Copy each finished jar into build/dist at the root so all versions are in one place.
-    def jarTask = obfuscated ? 'remapJar' : 'jar'
     tasks.register('dist', Copy) {
-        from tasks.named(jarTask)
+        from tasks.named('jar')
         into rootProject.layout.buildDirectory.dir('dist')
     }
     tasks.named('build') { finalizedBy 'dist' }
