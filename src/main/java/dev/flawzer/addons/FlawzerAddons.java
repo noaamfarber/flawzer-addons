@@ -10,11 +10,14 @@ import dev.flawzer.addons.feature.JumpRings;
 import dev.flawzer.addons.feature.dungeons.DungeonBreaker;
 import dev.flawzer.addons.feature.dungeons.LeverTriggerbot;
 import dev.flawzer.addons.feature.dungeons.Relics;
+import dev.flawzer.addons.feature.dungeons.Superboom;
 import dev.flawzer.addons.feature.dungeons.Terminals;
 import dev.flawzer.addons.feature.visuals.StarMobHighlighter;
 import dev.flawzer.addons.gui.FlawzerGui;
 import dev.flawzer.addons.util.DungeonRun;
+import dev.flawzer.addons.util.Schedule;
 import dev.flawzer.addons.util.SkyblockState;
+import dev.flawzer.addons.util.Ticks;
 import java.util.List;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
@@ -45,6 +48,9 @@ public class FlawzerAddons implements ClientModInitializer {
         // sends this tick's movement packet. Doing it at the end puts the action after that packet, which the
         // server sees as out of order (GrimAC: Post) or as movement the inputs cannot explain (Simulation).
         ClientTickEvents.START_CLIENT_TICK.register(client -> {
+            Ticks.advance();
+            // kittycat registers its scheduler before its features.
+            Schedule.tickClient(client);
             JumpRings.tick(client);
             AutoBonzo.tick(client);
             // Same order kittycat registers them in.
@@ -52,6 +58,7 @@ public class FlawzerAddons implements ClientModInitializer {
             Terminals.tick(client);
             LeverTriggerbot.tick(client);
             DungeonBreaker.tick(client);
+            Superboom.tick(client);
         });
         ClientTickEvents.END_CLIENT_TICK.register((EndTick)client -> {
             SkyblockState.tick(client);
@@ -62,6 +69,7 @@ public class FlawzerAddons implements ClientModInitializer {
             DungeonRun.onClientTick(client);
             StarMobHighlighter.tick(client);
             DungeonBreaker.renderTick(client);
+            Superboom.renderTick(client);
             while (menuKey.consumeClick()) {
                 if (Compat.screen(client) == null) {
                     pendingScreen = new FlawzerGui(null);
@@ -93,6 +101,7 @@ public class FlawzerAddons implements ClientModInitializer {
                         return 1;
                     })
                     .then(DungeonBreaker.blocksCommand())
+                    .then(Superboom.boomCommand())
                     .then(ringCommand())
                     .then(Compat.literal("p3")
                         .executes(ctx -> p3Help(ctx.getSource()))
@@ -113,6 +122,10 @@ public class FlawzerAddons implements ClientModInitializer {
                 .executes(ctx -> addBonzoRing(ctx.getSource(), 1.0))
                 .then(Compat.argument("radius", DoubleArgumentType.doubleArg(0.5, 50.0))
                     .executes(ctx -> addBonzoRing(ctx.getSource(), DoubleArgumentType.getDouble(ctx, "radius")))))
+            .then(Compat.literal("edge")
+                .executes(ctx -> addEdgeRing(ctx.getSource(), 3.0))
+                .then(Compat.argument("radius", DoubleArgumentType.doubleArg(0.5, 50.0))
+                    .executes(ctx -> addEdgeRing(ctx.getSource(), DoubleArgumentType.getDouble(ctx, "radius")))))
             .then(Compat.literal("remove").executes(ctx -> removeRing(ctx.getSource())))
             .then(Compat.literal("clear").executes(ctx -> clearP3(ctx.getSource())))
             .then(Compat.literal("list").executes(ctx -> listRings(ctx.getSource())));
@@ -121,9 +134,10 @@ public class FlawzerAddons implements ClientModInitializer {
     private static int p3Help(FabricClientCommandSource src) {
         msg(src, "P3 rings (" + FlawzerConfig.INSTANCE.rings.size() + "):");
         msg(src, " /fb ring add [radius] §7- jump ring where you stand");
+        msg(src, " /fb ring edge [radius] §7- edge ring: jumps at block edges inside it");
         msg(src, " /fb ring bonzo [radius] §7- bonzo ring, aimed where you look");
         msg(src, " /fb ring remove | list");
-        msg(src, " /fb p3 clear §7- remove every jump and bonzo ring");
+        msg(src, " /fb p3 clear §7- remove every jump, edge and bonzo ring");
         return 1;
     }
 
@@ -131,10 +145,11 @@ public class FlawzerAddons implements ClientModInitializer {
     private static int clearP3(FabricClientCommandSource src) {
         List<JumpRings.Ring> rings = FlawzerConfig.INSTANCE.rings;
         int bonzo = (int) rings.stream().filter(JumpRings.Ring::isBonzo).count();
-        int jump = rings.size() - bonzo;
+        int edge = (int) rings.stream().filter(JumpRings.Ring::isEdge).count();
+        int jump = rings.size() - bonzo - edge;
         rings.clear();
         FlawzerConfig.save();
-        msg(src, "Cleared the P3 config: removed " + jump + " jump and " + bonzo + " bonzo ring(s)");
+        msg(src, "Cleared the P3 config: removed " + jump + " jump, " + edge + " edge and " + bonzo + " bonzo ring(s)");
         return 1;
     }
 
@@ -144,7 +159,7 @@ public class FlawzerAddons implements ClientModInitializer {
         for (int i = 0; i < rings.size(); i++) {
             JumpRings.Ring r = rings.get(i);
             String aim = r.isBonzo() ? String.format("  yaw=%.1f pitch=%.1f", r.yaw, r.pitch) : "";
-            msg(src, String.format(" #%d %s  %.1f %.1f %.1f  r=%.1f%s", i, r.isBonzo() ? "bonzo" : "jump",
+            msg(src, String.format(" #%d %s  %.1f %.1f %.1f  r=%.1f%s", i, r.type,
                 r.x, r.y, r.z, r.radius, aim));
         }
         return 1;
@@ -155,6 +170,14 @@ public class FlawzerAddons implements ClientModInitializer {
         FlawzerConfig.INSTANCE.rings.add(new JumpRings.Ring(p.getX(), p.getY(), p.getZ(), radius));
         FlawzerConfig.save();
         msg(src, String.format("Added ring (radius %.1f) at your position", radius));
+        return 1;
+    }
+
+    private static int addEdgeRing(FabricClientCommandSource src, double radius) {
+        LocalPlayer p = src.getPlayer();
+        FlawzerConfig.INSTANCE.rings.add(JumpRings.Ring.edge(p.getX(), p.getY(), p.getZ(), radius));
+        FlawzerConfig.save();
+        msg(src, String.format("Added edge ring (radius %.1f) at your position", radius));
         return 1;
     }
 
@@ -182,6 +205,6 @@ public class FlawzerAddons implements ClientModInitializer {
     }
 
     private static void msg(FabricClientCommandSource src, String text) {
-        src.sendFeedback(Component.literal("§b[FA] §f" + text));
+        src.sendFeedback(Component.literal("§b[FS] §f" + text));
     }
 }

@@ -4,14 +4,33 @@ import dev.flawzer.addons.compat.Compat;
 import dev.flawzer.addons.config.FlawzerConfig;
 import java.util.List;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.core.BlockPos;
 import net.minecraft.gizmos.Gizmos;
 import net.minecraft.util.Mth;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
+/**
+ * P3 rings. A jump ring jumps as you walk out over its edge; a bonzo ring fires Auto Bonzo as you reach it. An edge ring
+ * is armed when you walk into it and then jumps at the edge of the block you are running on: as soon as the edge is
+ * under the front of you (as far over it as Edge distance says), and in any case on the last tick you still have ground
+ * under you, so it does not run off at high speed. It jumps once per time you walk in.
+ */
 public final class JumpRings {
     public static final String JUMP = "jump";
     public static final String BONZO = "bonzo";
+    public static final String EDGE = "edge";
+    /** How finely the ground under the player is sampled for the edge, in blocks. */
+    private static final double EDGE_STEP = 0.1;
+    /** An armed edge ring stays armed this far past its own edge, for an edge a little beyond it. */
+    private static final double EDGE_ARM_REACH = 16.0;
+    /**
+     * Next tick's position is guessed from last tick's step, made a quarter longer: when you are speeding up, the next
+     * step is longer than the last, and a guess that falls short would let you run off the edge.
+     */
+    private static final double EDGE_LOOKAHEAD = 1.25;
     /** Rings are drawn this far above where they were placed, so they sit on the ground rather than in it. */
     private static final double RING_LIFT = 0.05;
     private static final float LINE_WIDTH = 2.5f;
@@ -45,7 +64,8 @@ public final class JumpRings {
                 if (r.isBonzo()) {
                     // Start the shot early by however far the player will run while AutoBonzo turns to the aim, so
                     // the staff fires where the ring is at any speed: the faster you go, the earlier it starts.
-                    int lead = Math.max(0, c.bonzoTurnTicks) + Math.max(0, c.bonzoEarlyTicks);
+                    // At least 1: the staff is used the tick after the swap at the earliest (no 0-tick swap).
+                    int lead = Math.max(1, c.bonzoTurnTicks) + Math.max(0, c.bonzoEarlyTicks);
                     double aheadX = p.getX() + (p.getX() - p.xo) * lead;
                     double aheadZ = p.getZ() + (p.getZ() - p.zo) * lead;
                     double ahead = r.horizontalDistance(aheadX, aheadZ);
@@ -55,6 +75,22 @@ public final class JumpRings {
                     }
 
                     r.inside = in;
+                } else if (r.isEdge()) {
+                    // Walking in arms it; it stays armed until it has jumped, or you are well away from it.
+                    boolean in = yOk && now < r.radius;
+                    if (in && !r.inside) {
+                        r.armed = true;
+                    }
+                    r.inside = in;
+                    if (r.armed && (now > r.radius + EDGE_ARM_REACH || Math.abs(p.getY() - r.y) > 3.0)) {
+                        r.armed = false;
+                    }
+                    if (r.armed && !jumped && c.jumpRings && c.edgeRings && !screenOpen
+                        && edgeJump(mc.level, p, c.edgeDistance)) {
+                        jump(mc);
+                        jumped = true;
+                        r.armed = false;
+                    }
                 } else if (!jumped && c.jumpRings && !screenOpen && yOk && p.onGround()) {
                     double next = r.horizontalDistance(nextX, nextZ);
                     if (now < r.radius && next >= r.radius) {
@@ -64,6 +100,71 @@ public final class JumpRings {
                 }
             }
         }
+    }
+
+    /**
+     * Whether an armed edge ring jumps this tick: you are on the ground, and either the edge is under the front of you
+     * ({@link #edgeAhead}, with Edge distance), or by the next tick there would be nothing under your hitbox at the speed
+     * you are going. The second is what keeps it from running off fast: at 600 speed you cover more than a block a
+     * tick, so the edge can pass under you between two ticks. It asks Minecraft's own collision check whether the
+     * ground is there.
+     */
+    static boolean edgeJump(ClientLevel level, LocalPlayer p, double inset) {
+        if (!p.onGround()) {
+            return false;
+        }
+        if (edgeAhead(level, p, inset)) {
+            return true;
+        }
+        double dx = (p.getX() - p.xo) * EDGE_LOOKAHEAD;
+        double dz = (p.getZ() - p.zo) * EDGE_LOOKAHEAD;
+        if (dx * dx + dz * dz < 1.0E-6) {
+            return false;
+        }
+        AABB next = p.getBoundingBox().move(dx, 0.0, dz);
+        if (!level.isLoaded(BlockPos.containing(next.getCenter()))) {
+            return false;
+        }
+        // A thin slab just under next tick's feet: if no block reaches into it, there is no ground there.
+        AABB under = new AABB(next.minX, next.minY - 0.1, next.minZ, next.maxX, next.minY - 1.0E-4, next.maxZ);
+        return level.noBlockCollision(p, under);
+    }
+
+    /**
+     * Whether the edge of the block you stand on is under the front of you: on the ground, and somewhere on the line
+     * from the middle of your hitbox to its front (the way you face), half a block down, there is air. The hitbox is
+     * first shrunk by {@code inset} on every side, so a bigger inset waits until you are further over the edge. Only
+     * loaded blocks count: in an unloaded spot nothing is known, so it does not jump.
+     */
+    static boolean edgeAhead(ClientLevel level, LocalPlayer p, double inset) {
+        if (!p.onGround() || !(inset >= 0)) {
+            return false;
+        }
+        AABB box = p.getBoundingBox();
+        double halfX = box.getXsize() / 2 - inset;
+        double halfZ = box.getZsize() / 2 - inset;
+        if (halfX <= 0 || halfZ <= 0) {
+            return false;
+        }
+        double yaw = Math.toRadians(p.getYRot());
+        double fx = -Math.sin(yaw);
+        double fz = Math.cos(yaw);
+        // How far the shrunk hitbox reaches from its middle in the direction faced.
+        double reach = Math.abs(fx) * halfX + Math.abs(fz) * halfZ;
+        double cx = (box.minX + box.maxX) / 2;
+        double cz = (box.minZ + box.maxZ) / 2;
+        double y = box.minY - 0.5;
+        int samples = Math.max(1, (int) Math.ceil(reach / EDGE_STEP));
+        boolean air = false;
+        for (int i = 0; i <= samples; i++) {
+            double d = reach * i / samples;
+            BlockPos below = BlockPos.containing(cx + fx * d, y, cz + fz * d);
+            if (!level.isLoaded(below)) {
+                return false;
+            }
+            air |= level.getBlockState(below).isAir();
+        }
+        return air;
     }
 
     /**
@@ -80,7 +181,7 @@ public final class JumpRings {
     }
 
     /**
-     * END_CLIENT_TICK: every ring as a line on the ground, jump rings and bonzo rings in their colours, at any distance
+     * END_CLIENT_TICK: every ring as a line on the ground, jump, edge and bonzo rings in their colours, at any distance
      * and through blocks. Lines rather than particles, so they show with particles turned off. A bonzo ring also gets an
      * arrow from its centre in the direction it shoots.
      */
@@ -90,7 +191,7 @@ public final class JumpRings {
             return;
         }
         for (JumpRings.Ring r : c.rings) {
-            int argb = 0xFF000000 | (r.isBonzo() ? c.bonzoRingColor : c.jumpRingColor);
+            int argb = 0xFF000000 | (r.isBonzo() ? c.bonzoRingColor : r.isEdge() ? c.edgeRingColor : c.jumpRingColor);
             double y = r.y + RING_LIFT;
             int points = Mth.clamp((int) (r.radius * 12.0), 24, 96);
             Vec3 previous = null;
@@ -152,6 +253,8 @@ public final class JumpRings {
         public float yaw;
         public float pitch;
         transient boolean inside;
+        /** Edge rings: walked into, and not jumped from yet. */
+        transient boolean armed;
 
         public Ring() {
         }
@@ -171,8 +274,18 @@ public final class JumpRings {
             return r;
         }
 
+        public static JumpRings.Ring edge(double x, double y, double z, double radius) {
+            JumpRings.Ring r = new JumpRings.Ring(x, y, z, radius);
+            r.type = EDGE;
+            return r;
+        }
+
         public boolean isBonzo() {
-            return "bonzo".equals(this.type);
+            return BONZO.equals(this.type);
+        }
+
+        public boolean isEdge() {
+            return EDGE.equals(this.type);
         }
 
         double horizontalDistance(double px, double pz) {

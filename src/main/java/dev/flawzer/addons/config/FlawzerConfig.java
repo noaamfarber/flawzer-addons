@@ -5,6 +5,7 @@ import com.google.gson.GsonBuilder;
 import dev.flawzer.addons.FlawzerAddons;
 import dev.flawzer.addons.feature.JumpRings;
 import dev.flawzer.addons.feature.dungeons.DungeonBreaker;
+import dev.flawzer.addons.feature.dungeons.Superboom;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -21,14 +22,22 @@ public class FlawzerConfig {
     public int hudX = 4;
     public int hudY = 4;
     public boolean jumpRings = true;
+    /** Edge rings jump at the edge of the block you stand on; edgeDistance shrinks the hitbox that is checked. */
+    public boolean edgeRings = true;
+    public double edgeDistance = 0.0;
     public boolean showRings = true;
     /** Ring line colours (RGB). */
     public int jumpRingColor = 0x55FFFF;
     public int bonzoRingColor = 0xFFAA00;
+    public int edgeRingColor = 0x55FF55;
     public List<JumpRings.Ring> rings = new ArrayList<>();
     /** Bonzo rings fire Auto Bonzo, so they need Auto Bonzo on as well. */
     public boolean bonzoRings = true;
     public boolean autoBonzo = true;
+    /** Swap to the staff and back; off: only shoot while the staff is already in hand. */
+    public boolean bonzoAutoSwap = true;
+    /** After an auto swap, go back to the old slot; off: stay on the staff. */
+    public boolean bonzoSwapBack = true;
     /** AutoBonzo hotkey aim: a little ahead of your feet rather than straight down (90). */
     public float bonzoPitch = 75.0F;
     /** Extra ticks a bonzo ring starts the shot early, on top of the turn time (scaled by your speed). */
@@ -56,6 +65,22 @@ public class FlawzerConfig {
     public boolean dungeonBreakerTriggerbot = true;
     public boolean dungeonBreakerHighlight = true;
     public List<DungeonBreaker.Block> dungeonBreakerBlocks = new ArrayList<>();
+
+    // Superboom triggerbot: off by default; once on, the F7 gates and cracked walls are targets, marked blocks are not.
+    public boolean superboom = false;
+    public boolean superboomGates = true;
+    public boolean superboomCrackedWalls = true;
+    public boolean superboomMarked = false;
+    /** Swap to the TNT and back; off: only fire while the TNT is already in hand. */
+    public boolean superboomAutoSwap = true;
+    /** After an auto swap, go back to the old slot; off: stay on the TNT. */
+    public boolean superboomSwapBack = true;
+    /** How many blocks from a target the block you look at may be (0: only the target itself). */
+    public int superboomRange = 1;
+    public List<Superboom.Spot> superboomBlocks = new ArrayList<>();
+
+    /** Menu cards folded with a right-click: their options are hidden until the next right-click. */
+    public List<String> collapsedFeatures = new ArrayList<>();
 
     // ZACA's Star Mob Highlighter, tracer part. Defaults match ZACA (feature and tracer on, tracers at 2 left).
     public boolean starMobHighlighter = true;

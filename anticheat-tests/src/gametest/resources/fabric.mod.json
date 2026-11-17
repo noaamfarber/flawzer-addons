@@ -15,7 +15,8 @@
 			"dev.testkit.gametest.PlacementExamples",
 			"dev.testkit.gametest.FlawzerTests",
 			"dev.testkit.gametest.FlawzerDungeonTests",
-			"dev.testkit.gametest.FlawzerGrimTests"
+			"dev.testkit.gametest.FlawzerGrimTests",
+			"dev.testkit.gametest.FlawzerLiveTests"
 		]
 	},
 	"depends": {

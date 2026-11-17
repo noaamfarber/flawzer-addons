@@ -388,6 +388,6 @@ public final class DungeonBreaker {
     }
 
     private static void msg(FabricClientCommandSource src, String text) {
-        src.sendFeedback(Component.literal("§b[FA] §f" + text));
+        src.sendFeedback(Component.literal("§b[FS] §f" + text));
     }
 }
