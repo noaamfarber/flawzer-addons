@@ -222,11 +222,11 @@ dependencies {
 	gametestImplementation sourceSets.client.output
 }
 
-// --- Flawzer Addons, the mod under test ----------------------------------------------------------------
+// --- FSM, the mod under test ----------------------------------------------------------------
 //
 // The kit runs Minecraft 26.1.2, so it loads the mod's 26.1.2 build (versions/26.1). That jar comes
 // from the parent project: build it there first with  ./gradlew :26.1:build  (from the repo root).
-def flawzerJar = file("${rootDir}/../versions/26.1/build/libs/flawzer-addons-${flawzer_version}+mc26.1.2.jar")
+def flawzerJar = file("${rootDir}/../versions/26.1/build/libs/fsm-${flawzer_version}+mc26.1.2.jar")
 
 dependencies {
 	gametestImplementation files(flawzerJar)

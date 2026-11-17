@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "flawzer",
   "version": "${version}",
-  "name": "Flawzer Addons",
+  "name": "FSM",
   "description": "Client-side Hypixel SkyBlock helpers.",
   "authors": ["Flawzer"],
   "license": "All-Rights-Reserved",

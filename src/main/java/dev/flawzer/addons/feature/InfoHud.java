@@ -15,7 +15,7 @@ public final class InfoHud {
             FlawzerConfig c = FlawzerConfig.INSTANCE;
             if (c.infoHud && !Compat.hudHidden(Minecraft.getInstance())) {
                 if (!c.onlyOnSkyblock || SkyblockState.isOnSkyblock()) {
-                    out.text("§bFlawzer Addons", c.hudX, c.hudY, -1);
+                    out.text("§bFSM", c.hudX, c.hudY, -1);
                     if (SkyblockState.isInDungeon()) {
                         out.text("§7Dungeon: §e" + SkyblockState.getDungeonFloor(), c.hudX, c.hudY + 10, -1);
                     }

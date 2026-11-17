@@ -6,9 +6,9 @@ import org.slf4j.LoggerFactory;
 
 public class FlawzerCommon implements ModInitializer {
     public static final String MOD_ID = "flawzer";
-    public static final Logger LOGGER = LoggerFactory.getLogger("Flawzer Addons");
+    public static final Logger LOGGER = LoggerFactory.getLogger("FSM");
 
     public void onInitialize() {
-        LOGGER.info("Flawzer Addons common init");
+        LOGGER.info("FSM common init");
     }
 }

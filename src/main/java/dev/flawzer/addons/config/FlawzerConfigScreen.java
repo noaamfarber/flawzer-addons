@@ -12,7 +12,7 @@ public class FlawzerConfigScreen extends Screen {
     private final Screen parent;
 
     public FlawzerConfigScreen(Screen parent) {
-        super(Component.literal("Flawzer Addons"));
+        super(Component.literal("FSM"));
         this.parent = parent;
     }
 

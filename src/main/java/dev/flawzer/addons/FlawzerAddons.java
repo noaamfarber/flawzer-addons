@@ -92,9 +92,9 @@ public class FlawzerAddons implements ClientModInitializer {
         });
         ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register((client, level) -> Relics.onLevelChange());
         ClientEntityEvents.ENTITY_LOAD.register((entity, level) -> StarMobHighlighter.onEntityLoad(entity));
-        // /fb opens the menu; /flawzer is the long name. Both carry every subcommand.
+        // /fs opens the menu; /flawzer is the long name. Both carry every subcommand.
         ClientCommandRegistrationCallback.EVENT.register((dispatcher, registryAccess) -> {
-            for (String name : List.of("fb", "flawzer")) {
+            for (String name : List.of("fs", "flawzer")) {
                 dispatcher.register(Compat.literal(name)
                     .executes(ctx -> {
                         pendingScreen = new FlawzerGui(null);
@@ -108,7 +108,7 @@ public class FlawzerAddons implements ClientModInitializer {
                         .then(Compat.literal("clear").executes(ctx -> clearP3(ctx.getSource())))));
             }
         });
-        LOGGER.info("Flawzer Addons client loaded");
+        LOGGER.info("FSM client loaded");
     }
 
     /** {@code ring add [radius] | bonzo [radius] | remove | clear | list}. */
@@ -133,11 +133,11 @@ public class FlawzerAddons implements ClientModInitializer {
 
     private static int p3Help(FabricClientCommandSource src) {
         msg(src, "P3 rings (" + FlawzerConfig.INSTANCE.rings.size() + "):");
-        msg(src, " /fb ring add [radius] §7- jump ring where you stand");
-        msg(src, " /fb ring edge [radius] §7- edge ring: jumps at block edges inside it");
-        msg(src, " /fb ring bonzo [radius] §7- bonzo ring, aimed where you look");
-        msg(src, " /fb ring remove | list");
-        msg(src, " /fb p3 clear §7- remove every jump, edge and bonzo ring");
+        msg(src, " /fs ring add [radius] §7- jump ring where you stand");
+        msg(src, " /fs ring edge [radius] §7- edge ring: jumps at block edges inside it");
+        msg(src, " /fs ring bonzo [radius] §7- bonzo ring, aimed where you look");
+        msg(src, " /fs ring remove | list");
+        msg(src, " /fs p3 clear §7- remove every jump, edge and bonzo ring");
         return 1;
     }
 
