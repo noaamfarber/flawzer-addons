@@ -217,11 +217,13 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
     private void ringColoursInMenu(ClientGameTestContext ctx, int scale, int x, int y, int w, int h) {
         clickCategory(ctx, scale, x, y, 1);
         scrollToBottom(ctx, scale, x, y, w, h);
-        int bonzoTop = lastOptionBottom(y, h) - FlawzerGui.COLOR_H;
-        int jumpTop = bonzoTop - 2 * FlawzerGui.COLOR_H;
+        // The pickers are folded: swatch and presets only.
+        int bonzoTop = lastOptionBottom(y, h) - FlawzerGui.COLOR_H_FOLDED;
+        int jumpTop = bonzoTop - 2 * FlawzerGui.COLOR_H_FOLDED;
         int tx1 = barsX(x, w)[0];
-        click(ctx, scale, tx1 + 6 * FlawzerGui.PRESET_STEP + FlawzerGui.PRESET_SIZE / 2.0, jumpTop + 62);
-        click(ctx, scale, tx1 + 3 * FlawzerGui.PRESET_STEP + FlawzerGui.PRESET_SIZE / 2.0, bonzoTop + 62);
+        double presetY = FlawzerGui.PRESET_Y_FOLDED + FlawzerGui.PRESET_SIZE / 2.0;
+        click(ctx, scale, tx1 + 6 * FlawzerGui.PRESET_STEP + FlawzerGui.PRESET_SIZE / 2.0, jumpTop + presetY);
+        click(ctx, scale, tx1 + 3 * FlawzerGui.PRESET_STEP + FlawzerGui.PRESET_SIZE / 2.0, bonzoTop + presetY);
         int[] picked = ctx.computeOnClient(mc -> new int[]{FlawzerConfig.INSTANCE.jumpRingColor, FlawzerConfig.INSTANCE.bonzoRingColor});
         log(String.format(Locale.ROOT, "ring colours in the menu: jump #%06X, bonzo #%06X", picked[0], picked[1]));
         check(picked[0] == 0xFF55FF && picked[1] == 0x55FF55,
@@ -239,13 +241,16 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
     private void tracerStyleInMenu(ClientGameTestContext ctx, int scale, int x, int y, int w, int h) {
         clickCategory(ctx, scale, x, y, 2);
         scrollToBottom(ctx, scale, x, y, w, h);
-        int colourTop = lastOptionBottom(y, h) - 2 * FlawzerGui.TOGGLE_H - FlawzerGui.COLOR_H;
+        int colourTop = lastOptionBottom(y, h) - 2 * FlawzerGui.TOGGLE_H - FlawzerGui.COLOR_H_FOLDED;
         int widthTop = colourTop - FlawzerGui.SLIDER_H;
         int tx1 = barsX(x, w)[0];
         int tx2 = barsX(x, w)[1];
 
-        click(ctx, scale, tx1 + 6 * FlawzerGui.PRESET_STEP + FlawzerGui.PRESET_SIZE / 2.0, colourTop + 62);
+        click(ctx, scale, tx1 + 6 * FlawzerGui.PRESET_STEP + FlawzerGui.PRESET_SIZE / 2.0,
+                colourTop + FlawzerGui.PRESET_Y_FOLDED + FlawzerGui.PRESET_SIZE / 2.0);
         int pink = ctx.computeOnClient(mc -> FlawzerConfig.INSTANCE.starTracerColor);
+        // Open the hue and shade bars by clicking the swatch (folded by default). The picker's top stays where it is.
+        click(ctx, scale, tx2 - 11, colourTop + 10);
         click(ctx, scale, tx1 + (tx2 - tx1) / 3.0, colourTop + 34);
         int hueGreen = ctx.computeOnClient(mc -> FlawzerConfig.INSTANCE.starTracerColor);
         click(ctx, scale, tx1 + (tx2 - tx1) / 2.0, colourTop + 46);
@@ -886,6 +891,8 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         s.runCommand("team modify fsbdungeon prefix \"The Catacombs (F7)\"");
         s.runCommand("team join fsbdungeon cata");
         s.runCommand("scoreboard players set cata fsb 1");
+        // A lone cracked block: not a 2x2 wall, so never a target.
+        s.runCommand("setblock 99 114 116 minecraft:cracked_stone_bricks");
         arrive(ctx, world, 101.5, 114, 118.5, 0, 0);
         ctx.waitTicks(10);
         s.runCommand("gamemode survival @p");
@@ -904,7 +911,12 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
             mc.player.getInventory().setSelectedSlot(0);
         });
         ctx.waitTicks(30);
-        boolean dungeon = ctx.computeOnClient(mc -> dev.flawzer.addons.util.SkyblockState.isInDungeon());
+        // Cracked walls only during the clear: Mort's opening line starts one.
+        s.runCommand("tellraw @a \"[NPC] Mort: Here, I found this map when I first entered the dungeon.\"");
+        ctx.waitTicks(5);
+        boolean dungeon = ctx.computeOnClient(mc -> dev.flawzer.addons.util.SkyblockState.isInDungeon()
+                && dev.flawzer.addons.util.DungeonRun.inClear());
+        Vec3 lone = new Vec3(99.5, 114.5, 117.0);
         Vec3 wall = new Vec3(100.5, 115.5, 122.0);
         Vec3 floor = new Vec3(100.5, 114.0, 121.5);
         Vec3 marked = new Vec3(104.0, 114.5, 117.5);
@@ -923,6 +935,10 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         int gate = boomAt(ctx, world, away, wall);
         int slot = ctx.computeOnClient(mc -> mc.player.getInventory().getSelectedSlot());
         frame(ctx, "sim-90-superboom-gate");
+        // Within 5 s of a gate boom, aiming at it again does nothing; after, it does.
+        int gateAgain = boomAt(ctx, world, away, wall);
+        ctx.waitTicks(100);
+        int gateLater = boomAt(ctx, world, away, wall);
         s.runCommand("setblock 103 134 123 minecraft:air");
         int destroyed = boomAt(ctx, world, away, wall);
         ctx.runOnClient(mc -> {
@@ -930,10 +946,16 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
             FlawzerConfig.INSTANCE.superboomCrackedWalls = true;
         });
         int cracked = boomAt(ctx, world, away, wall);
+        int loneBlock = boomAt(ctx, world, away, lone);
         ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.superboomRange = 0);
         int floorRange0 = boomAt(ctx, world, away, floor);
         ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.superboomRange = 1);
         int floorRange1 = boomAt(ctx, world, away, floor);
+        // The boss started: no longer the clear, so no cracked walls.
+        s.runCommand("tellraw @a \"[BOSS] The Watcher: You have proven yourself. You may pass.\"");
+        s.runCommand("tellraw @a \"[BOSS] Maxor: WELL! WELL! WELL! LOOK WHO'S HERE!\"");
+        ctx.waitTicks(5);
+        int inBoss = boomAt(ctx, world, away, wall);
         ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.superboomCrackedWalls = false);
         look(ctx, marked);
         command(ctx, "fs boom add");
@@ -946,15 +968,17 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         ctx.runOnClient(mc -> PacketTrace.stop());
         SwapCheck.Result r = SwapCheck.run();
         r.offending().forEach(line -> log("  0-tick swap in one server tick: " + line));
-        log("superboom right-clicks: off " + off + ", gate standing " + gate + " (hand back on slot " + (slot + 1)
-                + "), gate destroyed " + destroyed + ", cracked walls " + cracked + ", floor in front with range 0 "
-                + floorRange0 + " / range 1 " + floorRange1 + ", marked block with marked off " + markedOff + " / on "
-                + markedOn + "; swap check: " + r.summary());
-        check(off == 0 && gate == 1 && slot == 0 && destroyed == 0 && cracked == 1 && floorRange0 == 0
-                        && floorRange1 == 1 && markedOff == 0 && markedOn == 1,
-                "superboom targets: expected 0/1/slot 1/0/1/0/1/0/1, got " + off + "/" + gate + "/slot " + (slot + 1) + "/"
-                        + destroyed + "/" + cracked + "/" + floorRange0 + "/" + floorRange1 + "/" + markedOff + "/" + markedOn);
-        check(r.uses() >= 4 && r.sameTick() == 0, r.sameTick() + " server tick(s) changed the held slot and used the TNT "
+        log("superboom left-clicks: off " + off + ", gate standing " + gate + " (hand back on slot " + (slot + 1)
+                + "), same gate again within 5 s " + gateAgain + " / after 5 s " + gateLater + ", gate destroyed " + destroyed
+                + ", cracked wall " + cracked + ", lone cracked block " + loneBlock + ", floor in front with range 0 "
+                + floorRange0 + " / range 1 " + floorRange1 + ", cracked wall after the boss started " + inBoss
+                + ", marked block with marked off " + markedOff + " / on " + markedOn + "; swap check: " + r.summary());
+        check(off == 0 && gate == 1 && slot == 0 && gateAgain == 0 && gateLater == 1 && destroyed == 0 && cracked == 1
+                        && loneBlock == 0 && floorRange0 == 0 && floorRange1 == 1 && inBoss == 0 && markedOff == 0 && markedOn == 1,
+                "superboom targets: expected 0/1/slot 1/0/1/0/1/0/0/1/0/0/1, got " + off + "/" + gate + "/slot " + (slot + 1)
+                        + "/" + gateAgain + "/" + gateLater + "/" + destroyed + "/" + cracked + "/" + loneBlock + "/"
+                        + floorRange0 + "/" + floorRange1 + "/" + inBoss + "/" + markedOff + "/" + markedOn);
+        check(r.uses() >= 5 && r.sameTick() == 0, r.sameTick() + " server tick(s) changed the held slot and used the TNT "
                 + "(0-tick swap), over " + r.uses() + " uses");
         ctx.runOnClient(mc -> {
             FlawzerConfig.INSTANCE.superboom = false;
@@ -1175,10 +1199,14 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
             }
             return InteractionResult.PASS;
         });
-        UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
+        // Superboom is a left-click on a block with the TNT in hand.
+        net.fabricmc.fabric.api.event.player.AttackBlockCallback.EVENT.register((player, level, hand, pos, direction) -> {
             if (player instanceof ServerPlayer && player.getItemInHand(hand).is(net.minecraft.world.item.Items.TNT)) {
                 serverClicks.computeIfAbsent("superboom", k -> new AtomicInteger()).incrementAndGet();
             }
+            return InteractionResult.PASS;
+        });
+        UseBlockCallback.EVENT.register((player, level, hand, hit) -> {
             if (player instanceof ServerPlayer && hit.getBlockPos().equals(RED_CAULDRON)) {
                 serverClicks.computeIfAbsent("cauldron-red", k -> new AtomicInteger()).incrementAndGet();
             }

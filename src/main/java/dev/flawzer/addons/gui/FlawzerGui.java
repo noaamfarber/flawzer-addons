@@ -79,7 +79,14 @@ public class FlawzerGui extends Screen {
     public static final int CARD_BOTTOM = 6;
     public static final int TOGGLE_H = 32;
     public static final int SLIDER_H = 42;
+    /** A colour picker with its hue and shade bars open, and folded (swatch and presets only). */
     public static final int COLOR_H = 74;
+    public static final int COLOR_H_FOLDED = 46;
+    /** Where the preset row starts in a colour picker, folded and open. */
+    public static final int PRESET_Y_FOLDED = 30;
+    public static final int PRESET_Y_OPEN = 56;
+    /** Colour bars are drawn in segments this many GUI pixels wide (not one fill per screen pixel). */
+    private static final int STRIP_SEGMENT = 3;
     /** Colour picker presets: ZACA's orange, then Minecraft's red, yellow, green, aqua, blue, pink and white. */
     static final int[] PRESETS = {0xFFAA00, 0xFF5555, 0xFFFF55, 0x55FF55, 0x55FFFF, 0x5555FF, 0xFF55FF, 0xFFFFFF};
     public static final int PRESET_SIZE = 12;
@@ -101,6 +108,8 @@ public class FlawzerGui extends Screen {
     private final Map<Object, Float> anim = new IdentityHashMap<>();
     /** Each colour picker's hue, kept while its colour is white, grey or black (which have none). */
     private final Map<Object, Float> hues = new IdentityHashMap<>();
+    /** Colour pickers whose bars are open; the rest show only their swatch and presets. */
+    private final java.util.Set<Object> openPickers = java.util.Collections.newSetFromMap(new IdentityHashMap<>());
     private int category = lastCategory;
     private double scroll;
     private double scrollTarget;
@@ -346,11 +355,11 @@ public class FlawzerGui extends Screen {
         return height;
     }
 
-    private static int optionHeight(Option option) {
+    private int optionHeight(Option option) {
         return switch (option) {
             case Toggle t -> TOGGLE_H;
             case Slider s -> SLIDER_H;
-            case ColorPicker p -> COLOR_H;
+            case ColorPicker p -> this.openPickers.contains(p) ? COLOR_H : COLOR_H_FOLDED;
         };
     }
 
@@ -382,9 +391,9 @@ public class FlawzerGui extends Screen {
     }
 
     /**
-     * Name, hex code and a swatch of the colour; under them a hue bar, a shade bar (white, the hue, black) and a row
-     * of presets. Dragging the hue keeps the shade, unless the colour is white, grey or black, where it goes to the
-     * full hue so the drag shows.
+     * Name, hex code and a swatch of the colour, then a row of presets. Clicking the swatch opens (or folds) a hue bar
+     * and a shade bar (white, the hue, black) above the presets. Dragging the hue keeps the shade, unless the colour is
+     * white, grey or black, where it goes to the full hue so the drag shows.
      */
     private void drawColor(GuiGraphicsExtractor g, ColorPicker p, int dx, int y, int dw, int pad, int label,
                            int mouseX, int mouseY) {
@@ -401,11 +410,26 @@ public class FlawzerGui extends Screen {
         String hex = String.format(Locale.ROOT, "#%06X", rgb);
         text(g, p.name(), BODY, dx + pad, y + 6, label);
         text(g, hex, SMALL, sx - 6 - width(hex, SMALL), y + 7, MUTED);
-        framed(g, sx, y + 5, sx + 22, y + 16, 4, BORDER, 0xFF000000 | rgb);
+        boolean open = this.openPickers.contains(p);
+        framed(g, sx, y + 5, sx + 22, y + 16, 4, open ? TEXT : BORDER, 0xFF000000 | rgb);
+        hit(sx - 3, y + 2, sx + 25, y + 19, 0, () -> {
+            if (!this.openPickers.remove(p)) {
+                this.openPickers.add(p);
+            }
+        });
         text(g, ellipsize(p.description(), SMALL, dw - 2 * pad), SMALL, dx + pad, y + 18, MUTED);
 
         int tx1 = dx + pad;
         int tx2 = dx + dw - pad;
+        int py = y + (open ? PRESET_Y_OPEN : PRESET_Y_FOLDED);
+        if (open) {
+            drawBars(g, p, dx, y, dw, tx1, tx2, hue, shade, rgb);
+        }
+        drawPresets(g, p, tx1, tx2, py, rgb, mouseX, mouseY);
+    }
+
+    private void drawBars(GuiGraphicsExtractor g, ColorPicker p, int dx, int y, int dw, int tx1, int tx2, float hue,
+                          float shade, int rgb) {
         strip(g, tx1, y + 31, tx2, y + 37, t -> Mth.hsvToRgb((float) t, 1f, 1f));
         knob(g, tx1 + (tx2 - tx1) * hue, y + 34, Mth.hsvToRgb(hue, 1f, 1f));
         hit(dx + 4, y + 28, dx + dw - 4, y + 40, 0, null, mx -> {
@@ -420,7 +444,9 @@ public class FlawzerGui extends Screen {
         hit(dx + 4, y + 40, dx + dw - 4, y + 52, 0, null,
             mx -> p.set().accept(fromShade(this.hues.getOrDefault(p, hue), (float) frac(mx, tx1, tx2))));
 
-        int py = y + 56;
+    }
+
+    private void drawPresets(GuiGraphicsExtractor g, ColorPicker p, int tx1, int tx2, int py, int rgb, int mouseX, int mouseY) {
         for (int i = 0; i < PRESETS.length; i++) {
             int px = tx1 + i * PRESET_STEP;
             if (px + PRESET_SIZE > tx2) {
@@ -566,15 +592,20 @@ public class FlawzerGui extends Screen {
         int r = (py2 - py1) / 2;
         g.pose().pushMatrix();
         g.pose().scale(1f / k, 1f / k);
-        for (int px = px1; px < px2; px++) {
+        // One pixel at a time only in the rounded ends; the rest in segments, so a bar is tens of fills, not hundreds.
+        int segment = Math.max(1, STRIP_SEGMENT * k);
+        for (int px = px1; px < px2; ) {
             int fromEdge = Math.min(px - px1, px2 - 1 - px);
+            int width = fromEdge < r ? 1 : Math.min(segment, px2 - r - px);
+            width = Math.max(1, width);
             int inset = 0;
             if (fromEdge < r) {
                 double d = r - fromEdge - 0.5;
                 inset = (int) Math.round(r - Math.sqrt(r * r - d * d));
             }
-            double t = (px + 0.5 - px1) / (px2 - px1);
-            g.fill(px, py1 + inset, px + 1, py2 - inset, c(0xFF000000 | colorAt.applyAsInt(t)));
+            double t = (px + width / 2.0 - px1) / (px2 - px1);
+            g.fill(px, py1 + inset, px + width, py2 - inset, c(0xFF000000 | colorAt.applyAsInt(t)));
+            px += width;
         }
         g.pose().popMatrix();
     }

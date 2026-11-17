@@ -334,7 +334,8 @@ public class FlawzerLiveTests implements FabricClientGameTest {
             FlawzerConfig c = FlawzerConfig.INSTANCE;
             c.rings.clear();
             c.rings.add(dev.flawzer.addons.feature.JumpRings.Ring.edge(start[0], start[1], start[2], 1.5));
-            c.jumpRings = true;
+            // Jump Rings off: edge rings are their own feature.
+            c.jumpRings = false;
             c.edgeRings = true;
             c.edgeDistance = 0.0;
             c.showRings = true;

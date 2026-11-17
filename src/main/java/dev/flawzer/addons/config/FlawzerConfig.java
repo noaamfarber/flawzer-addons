@@ -22,7 +22,7 @@ public class FlawzerConfig {
     public int hudX = 4;
     public int hudY = 4;
     public boolean jumpRings = true;
-    /** Edge rings jump at the edge of the block you stand on; edgeDistance shrinks the hitbox that is checked. */
+    /** Edge rings (their own feature, apart from jump rings) jump at the edge of the block you are on; edgeDistance shrinks the hitbox that is checked. */
     public boolean edgeRings = true;
     public double edgeDistance = 0.0;
     public boolean showRings = true;
@@ -75,6 +75,8 @@ public class FlawzerConfig {
     public boolean superboomAutoSwap = true;
     /** After an auto swap, go back to the old slot; off: stay on the TNT. */
     public boolean superboomSwapBack = true;
+    /** Ticks between the swap to the TNT and the left-click (1 at the least: never the same tick). */
+    public int superboomSwapDelay = 2;
     /** How many blocks from a target the block you look at may be (0: only the target itself). */
     public int superboomRange = 1;
     public List<Superboom.Spot> superboomBlocks = new ArrayList<>();

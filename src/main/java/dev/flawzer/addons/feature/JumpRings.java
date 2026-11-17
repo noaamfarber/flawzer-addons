@@ -85,7 +85,8 @@ public final class JumpRings {
                     if (r.armed && (now > r.radius + EDGE_ARM_REACH || Math.abs(p.getY() - r.y) > 3.0)) {
                         r.armed = false;
                     }
-                    if (r.armed && !jumped && c.jumpRings && c.edgeRings && !screenOpen
+                    // Edge rings are their own feature: Jump Rings can be off.
+                    if (r.armed && !jumped && c.edgeRings && !screenOpen
                         && edgeJump(mc.level, p, c.edgeDistance)) {
                         jump(mc);
                         jumped = true;

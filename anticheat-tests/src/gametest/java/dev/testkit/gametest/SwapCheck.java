@@ -13,7 +13,8 @@ import java.util.Set;
  * previous bucket's client_tick_end, so the packets are re-split on client_tick_end here.
  */
 final class SwapCheck {
-    static final Set<String> USES = Set.of("use_item", "use_item_on", "interact");
+    /** Using something: an item, a block or an entity, or a left-click on a block (player_action). */
+    static final Set<String> USES = Set.of("use_item", "use_item_on", "interact", "player_action");
 
     record Result(int uses, int sameTick, int nearestBefore, int nearestAfter, List<String> offending) {
         String summary() {

@@ -778,7 +778,8 @@ public class FlawzerTests implements FabricClientGameTest {
                     ctx.runOnClient(mc -> {
                         resetConfig();
                         FlawzerConfig c = FlawzerConfig.INSTANCE;
-                        c.jumpRings = true;
+                        // Jump Rings off: edge rings are their own feature.
+                        c.jumpRings = false;
                         c.edgeRings = true;
                         c.edgeDistance = distance;
                         c.rings.add(JumpRings.Ring.edge(controlX, groundY, 0.5, 1.5));

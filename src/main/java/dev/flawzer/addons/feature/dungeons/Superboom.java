@@ -5,6 +5,7 @@ import dev.flawzer.addons.compat.Compat;
 import dev.flawzer.addons.config.FlawzerConfig;
 import dev.flawzer.addons.feature.AutoBonzo;
 import dev.flawzer.addons.util.ClickUtils;
+import dev.flawzer.addons.util.DungeonRun;
 import dev.flawzer.addons.util.SkyblockState;
 import dev.flawzer.addons.util.Ticks;
 import dev.flawzer.addons.util.WorldBoxes;
@@ -24,21 +25,27 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Superboom triggerbot: when the crosshair is on a target, or on a block close enough to one, right-click it with
+ * Superboom triggerbot: when the crosshair is on a target, or on a block close enough to one, left-click it with
  * Superboom TNT. Targets, each switched on its own: the F7 P3 gates (positions from NoammAddons' Gate Highlight, a gate
- * counting as standing while its marker block is cracked or infested stone bricks), cracked walls (cracked stone bricks,
- * in a dungeon), and blocks you mark with {@code /fs boom add}.
+ * counting as standing while its marker block is cracked or infested stone bricks), cracked walls (cracked stone bricks
+ * at least 2 x 2, during a dungeon's clear only), and blocks you mark with {@code /fs boom add}.
  *
- * <p>No 0-tick swaps. If the TNT is not in your hand and Auto swap is on: swap to it, right-click it the next tick at
- * the earliest, and (with Swap back on) swap back the tick after that; with Swap back off the hand stays on the TNT.
- * With Auto swap off it never touches your hotbar and only fires while you hold the TNT. The right-click is vanilla's own (one click handed to the use key), so it hits whatever the
- * crosshair is on, exactly as your mouse would. One boom per look: after it fires, it waits for the crosshair to leave
- * every target, and a second, before it can fire again.
+ * <p>No 0-tick swaps. If the TNT is not in your hand and Auto swap is on: swap to it, left-click with it Swap delay
+ * ticks later (1 at the least), and (with Swap back on) swap back the tick after that; with Swap back off the hand
+ * stays on the TNT. With Auto swap off it never touches your hotbar and only fires while you hold the TNT. The
+ * left-click is vanilla's own (one click handed to the attack key), so it hits whatever the crosshair is on, exactly
+ * as your mouse would. One boom per look: after it fires, it waits for the crosshair to leave every target, and a
+ * second (five seconds after a gate), before it can fire again.
  */
 public final class Superboom {
     /** Hypixel's SkyBlock item ID for Superboom TNT. */
     static final String ITEM_ID = "SUPERBOOM_TNT";
     private static final int COOLDOWN_TICKS = 20;
+    /** After a gate: no new try at a gate for 5 s, aimed at again or not. */
+    private static final int GATE_COOLDOWN_TICKS = 100;
+
+    /** What the crosshair is on. */
+    enum Target { NONE, GATE, CRACKED_WALL, MARKED }
     private static final int MARK_COLOR = 0xFFFF5555;
 
     /** A P3 gate: the block that shows whether it stands, and its wall. */
@@ -80,6 +87,9 @@ public final class Superboom {
     /** False after a boom until the crosshair has left every target. */
     private static boolean armed = true;
     private static long readyAt;
+    private static long gateReadyAt;
+    /** The target the current swap is for. */
+    private static Target pending = Target.NONE;
 
     private Superboom() {
     }
@@ -99,17 +109,18 @@ public final class Superboom {
         long now = Ticks.now();
         switch (stage) {
             case IDLE -> {
-                boolean onTarget = onTarget(mc);
-                if (!onTarget) {
+                Target target = target(mc);
+                if (target == Target.NONE) {
                     armed = true;
                     return;
                 }
-                if (!armed || now < readyAt || Compat.screen(mc) != null || AutoBonzo.busy()) {
+                if (!armed || now < readyAt || (target == Target.GATE && now < gateReadyAt) || Compat.screen(mc) != null
+                    || AutoBonzo.busy()) {
                     return;
                 }
                 if (DungeonBreaker.itemId(p.getMainHandItem()).equals(ITEM_ID)) {
-                    // Already in hand: no swap at all, just the right-click.
-                    fire(mc, now);
+                    // Already in hand: no swap at all, just the left-click.
+                    fire(mc, now, target);
                     return;
                 }
                 // Auto swap off: only ever with the TNT already in hand.
@@ -124,21 +135,24 @@ public final class Superboom {
                 p.getInventory().setSelectedSlot(slot);
                 swapTick = now;
                 useTick = -1;
+                pending = target;
                 stage = Stage.USE;
             }
             case USE -> {
-                // Never in the tick of the swap: the swap went out then, the right-click goes out now.
-                if (now <= swapTick) {
+                // Never in the tick of the swap: Swap delay ticks later, 1 at the least.
+                if (now < swapTick + Math.max(1, FlawzerConfig.INSTANCE.superboomSwapDelay)) {
                     return;
                 }
-                if (onTarget(mc) && Compat.screen(mc) == null && DungeonBreaker.itemId(p.getMainHandItem()).equals(ITEM_ID)) {
-                    fire(mc, now);
+                Target target = target(mc);
+                if (target != Target.NONE && Compat.screen(mc) == null
+                    && DungeonBreaker.itemId(p.getMainHandItem()).equals(ITEM_ID)) {
+                    fire(mc, now, target);
                 }
                 // Swap back off: the hand stays on the TNT.
                 stage = FlawzerConfig.INSTANCE.superboomSwapBack ? Stage.RESTORE : Stage.IDLE;
             }
             case RESTORE -> {
-                // Never in the tick of the right-click: the old slot comes back from the next tick on.
+                // Never in the tick of the left-click: the old slot comes back from the next tick on.
                 if (now <= Math.max(swapTick, useTick)) {
                     return;
                 }
@@ -148,36 +162,39 @@ public final class Superboom {
         }
     }
 
-    private static void fire(Minecraft mc, long now) {
-        ClickUtils.clickUse(mc);
+    private static void fire(Minecraft mc, long now, Target target) {
+        ClickUtils.clickAttack(mc);
         useTick = now;
         armed = false;
         readyAt = now + COOLDOWN_TICKS;
+        if (target == Target.GATE) {
+            gateReadyAt = now + GATE_COOLDOWN_TICKS;
+        }
     }
 
-    /** Whether the crosshair is on a target block, or on a block within range of one. */
-    static boolean onTarget(Minecraft mc) {
+    /** What target the crosshair is on (or on a block within range of), gates first. */
+    static Target target(Minecraft mc) {
         FlawzerConfig c = FlawzerConfig.INSTANCE;
         if (!c.superboom || !(mc.hitResult instanceof BlockHitResult hr) || hr.getType() != HitResult.Type.BLOCK) {
-            return false;
+            return Target.NONE;
         }
         BlockPos pos = hr.getBlockPos();
         int range = Math.max(0, Math.min(3, c.superboomRange));
         boolean dungeon = SkyblockState.isInDungeon();
         if (c.superboomGates && dungeon && nearGate(mc.level, pos, range)) {
-            return true;
+            return Target.GATE;
         }
-        if (c.superboomCrackedWalls && dungeon && nearBlock(mc.level, pos, range, Blocks.CRACKED_STONE_BRICKS)) {
-            return true;
+        if (c.superboomCrackedWalls && dungeon && DungeonRun.inClear() && nearCrackedWall(mc.level, pos, range)) {
+            return Target.CRACKED_WALL;
         }
         if (c.superboomMarked) {
             for (Spot s : c.superboomBlocks) {
                 if (within(s.pos(), pos, range)) {
-                    return true;
+                    return Target.MARKED;
                 }
             }
         }
-        return false;
+        return Target.NONE;
     }
 
     private static boolean nearGate(ClientLevel level, BlockPos pos, int range) {
@@ -192,13 +209,35 @@ public final class Superboom {
         return false;
     }
 
-    private static boolean nearBlock(ClientLevel level, BlockPos pos, int range, Block block) {
+    /** A cracked stone brick within range that is part of a cracked wall at least 2 x 2. */
+    private static boolean nearCrackedWall(ClientLevel level, BlockPos pos, int range) {
         for (BlockPos near : BlockPos.betweenClosed(pos.offset(-range, -range, -range), pos.offset(range, range, range))) {
-            if (level.getBlockState(near).is(block)) {
+            if (cracked(level, near) && inTwoByTwo(level, near)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** Whether {@code pos} is one corner of an upright 2 x 2 square of cracked stone bricks, across x or across z. */
+    private static boolean inTwoByTwo(ClientLevel level, BlockPos pos) {
+        for (int[] across : new int[][]{{1, 0}, {0, 1}}) {
+            for (int a = -1; a <= 0; a++) {
+                for (int up = -1; up <= 0; up++) {
+                    BlockPos corner = pos.offset(across[0] * a, up, across[1] * a);
+                    if (cracked(level, corner) && cracked(level, corner.above())
+                        && cracked(level, corner.offset(across[0], 0, across[1]))
+                        && cracked(level, corner.offset(across[0], 1, across[1]))) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean cracked(ClientLevel level, BlockPos pos) {
+        return level.getBlockState(pos).is(Blocks.CRACKED_STONE_BRICKS);
     }
 
     private static boolean within(BlockPos a, BlockPos b, int range) {

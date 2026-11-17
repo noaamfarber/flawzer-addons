@@ -18,6 +18,14 @@ public final class ClickUtils {
         mc.options.keyUse.clickCount++;
     }
 
+    /**
+     * Left-click exactly as the player does: Minecraft consumes the click later in this same tick and hits whatever the
+     * crosshair is on. Call it from START_CLIENT_TICK.
+     */
+    public static void clickAttack(Minecraft mc) {
+        mc.options.keyAttack.clickCount++;
+    }
+
     /** True when the player's look ray, {@code range} blocks long, passes through {@code box}. */
     public static boolean canInteract(AABB box, double range) {
         LocalPlayer player = Minecraft.getInstance().player;

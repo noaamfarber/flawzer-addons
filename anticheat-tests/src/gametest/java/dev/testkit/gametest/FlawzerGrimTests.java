@@ -318,13 +318,17 @@ public class FlawzerGrimTests implements FabricClientGameTest {
                     String held = ctx.computeOnClient(mc -> mc.player.getMainHandItem().getHoverName().getString());
                     String slot4 = ctx.computeOnClient(mc -> mc.player.getInventory().getItem(4).getHoverName().getString());
                     boolean dungeon = ctx.computeOnClient(mc -> dev.flawzer.addons.util.SkyblockState.isInDungeon());
-                    check(s, target.equals("0, 152, 3") && held.equals("Stick") && slot4.equals("Superboom TNT") && dungeon,
-                            "premise: crosshair on the wall, stick in hand, TNT in slot 5, in a dungeon; got " + target + ", "
-                                    + held + ", " + slot4 + ", dungeon " + dungeon);
+                    // Cracked walls only during a dungeon's clear: Mort's opening line starts one.
+                    server.command("tellraw @a \"[NPC] Mort: Here, I found this map when I first entered the dungeon.\"");
+                    ctx.waitTicks(10);
+                    boolean clear = ctx.computeOnClient(mc -> dev.flawzer.addons.util.DungeonRun.inClear());
+                    check(s, target.equals("0, 152, 3") && held.equals("Stick") && slot4.equals("Superboom TNT") && dungeon && clear,
+                            "premise: crosshair on the wall, stick in hand, TNT in slot 5, in a dungeon's clear; got " + target
+                                    + ", " + held + ", " + slot4 + ", dungeon " + dungeon + ", clear " + clear);
 
                     ctx.runOnClient(mc -> PacketTrace.start());
                     ctx.waitTicks(20);
-                    int off = PacketTrace.sent("use_item_on") + PacketTrace.sent("set_carried_item");
+                    int off = PacketTrace.sent("swing") + PacketTrace.sent("player_action") + PacketTrace.sent("set_carried_item");
                     check(s, off == 0, "control: " + off + " use/slot packets with the feature off");
 
                     ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.superboom = true);
@@ -332,14 +336,15 @@ public class FlawzerGrimTests implements FabricClientGameTest {
                     ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.superboom = false);
                     ctx.waitTicks(5);
                     ctx.runOnClient(mc -> PacketTrace.stop());
-                    int uses = PacketTrace.sent("use_item_on");
+                    // A left-click on a block: one swing (and its start/abort block actions).
+                    int uses = PacketTrace.sent("swing");
                     int swaps = PacketTrace.sent("set_carried_item");
                     int selected = ctx.computeOnClient(mc -> mc.player.getInventory().getSelectedSlot());
                     SwapCheck.Result r = SwapCheck.run();
                     r.offending().forEach(line -> s.log("  0-tick swap in one server tick: " + line));
-                    s.log("superboom: 3 s looking at the cracked wall: " + uses + " use_item_on, " + swaps
+                    s.log("superboom: 3 s looking at the cracked wall: " + uses + " left-click(s), " + swaps
                             + " set_carried_item, hand back on slot " + (selected + 1) + "; swap check: " + r.summary());
-                    check(s, uses == 1, "expected exactly one right-click on the wall (one per look), got " + uses);
+                    check(s, uses == 1, "expected exactly one left-click on the wall (one per look), got " + uses);
                     check(s, swaps == 2 && selected == 0, "expected a swap to the TNT and one back to slot 1; got " + swaps
                             + " slot changes, hand on slot " + (selected + 1));
                     check(s, r.sameTick() == 0, r.sameTick() + " server tick(s) changed the held slot and used the TNT (0-tick swap)");
@@ -388,8 +393,11 @@ public class FlawzerGrimTests implements FabricClientGameTest {
                     String target = ctx.computeOnClient(mc -> mc.hitResult instanceof BlockHitResult b
                             ? b.getBlockPos().toShortString() : String.valueOf(mc.hitResult.getType()));
                     boolean dungeon = ctx.computeOnClient(mc -> dev.flawzer.addons.util.SkyblockState.isInDungeon());
-                    check(s, target.equals("0, 152, 3") && dungeon, "premise: crosshair on the wall in a dungeon; got " + target
-                            + ", dungeon " + dungeon);
+                    server.command("tellraw @a \"[NPC] Mort: Here, I found this map when I first entered the dungeon.\"");
+                    ctx.waitTicks(10);
+                    boolean clear = ctx.computeOnClient(mc -> dev.flawzer.addons.util.DungeonRun.inClear());
+                    check(s, target.equals("0, 152, 3") && dungeon && clear, "premise: crosshair on the wall in a dungeon's clear; "
+                            + "got " + target + ", dungeon " + dungeon + ", clear " + clear);
                     int[] noSwap = boomCase(ctx, server, s, () -> FlawzerConfig.INSTANCE.superboom = true);
                     int[] stay = boomCase(ctx, server, s, () -> {
                         FlawzerConfig.INSTANCE.superboomAutoSwap = true;
@@ -428,7 +436,7 @@ public class FlawzerGrimTests implements FabricClientGameTest {
         SwapCheck.Result r = SwapCheck.run();
         r.offending().forEach(line -> s.log("  0-tick swap in one server tick: " + line));
         int hand = ctx.computeOnClient(mc -> mc.player.getInventory().getSelectedSlot()) + 1;
-        return new int[]{PacketTrace.sent("use_item_on"), PacketTrace.sent("set_carried_item"), hand, r.sameTick()};
+        return new int[]{PacketTrace.sent("swing"), PacketTrace.sent("set_carried_item"), hand, r.sameTick()};
     }
 
     // -------------------------------------------------------------------------------------------- helpers
