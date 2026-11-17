@@ -27,7 +27,7 @@ import net.minecraft.world.phys.Vec3;
  * Superboom triggerbot: when the crosshair is on a target, or on a block close enough to one, right-click it with
  * Superboom TNT. Targets, each switched on its own: the F7 P3 gates (positions from NoammAddons' Gate Highlight, a gate
  * counting as standing while its marker block is cracked or infested stone bricks), cracked walls (cracked stone bricks,
- * in a dungeon), and blocks you mark with {@code /fb boom add}.
+ * in a dungeon), and blocks you mark with {@code /fs boom add}.
  *
  * <p>No 0-tick swaps. If the TNT is not in your hand and Auto swap is on: swap to it, right-click it the next tick at
  * the earliest, and (with Swap back on) swap back the tick after that; with Swap back off the hand stays on the TNT.
@@ -51,7 +51,7 @@ public final class Superboom {
         new Gate(new BlockPos(17, 134, 135), new AABB(18, 114, 127, 19, 134, 138)),
         new Gate(new BlockPos(5, 134, 49), new AABB(14, 114, 51, 1, 134, 49)));
 
-    /** A block marked with /fb boom add. */
+    /** A block marked with /fs boom add. */
     public static class Spot {
         public int x;
         public int y;
@@ -230,7 +230,7 @@ public final class Superboom {
 
     // ----------------------------------------------------------------------------------------------- commands
 
-    /** {@code boom add | remove | list | clear}, attached under /fb and /flawzer. */
+    /** {@code boom add | remove | list | clear}, attached under /fs and /flawzer. */
     public static LiteralArgumentBuilder<FabricClientCommandSource> boomCommand() {
         return Compat.literal("boom")
             .executes(ctx -> help(ctx.getSource()))
@@ -242,9 +242,9 @@ public final class Superboom {
 
     private static int help(FabricClientCommandSource src) {
         msg(src, "Superboom marked blocks (" + FlawzerConfig.INSTANCE.superboomBlocks.size() + "):");
-        msg(src, " /fb boom add §7- mark the block you look at");
-        msg(src, " /fb boom remove §7- unmark the block you look at");
-        msg(src, " /fb boom list | clear");
+        msg(src, " /fs boom add §7- mark the block you look at");
+        msg(src, " /fs boom remove §7- unmark the block you look at");
+        msg(src, " /fs boom list | clear");
         return 1;
     }
 

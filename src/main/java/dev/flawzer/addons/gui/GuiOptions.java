@@ -61,7 +61,7 @@ final class GuiOptions {
                         new Toggle("Show Hitbox", "One box per terminal; green when in reach",
                             () -> c.terminalShowHitbox, v -> c.terminalShowHitbox = v))),
                 new Feature("Dungeon Breaker",
-                    "Holds left click on your highlighted blocks with the Dungeonbreaker. Edit them with /fb blocks",
+                    "Holds left click on your highlighted blocks with the Dungeonbreaker. Edit them with /fs blocks",
                     () -> c.dungeonBreaker, v -> c.dungeonBreaker = v, List.of(
                         new Toggle("Triggerbot",
                             "Holds left click while the Dungeonbreaker is in hand and you look at a highlighted block",
@@ -79,14 +79,14 @@ final class GuiOptions {
                             () -> c.superboomGates, v -> c.superboomGates = v),
                         new Toggle("Cracked walls", "Cracked stone brick walls that hide secrets, in dungeons",
                             () -> c.superboomCrackedWalls, v -> c.superboomCrackedWalls = v),
-                        new Toggle("Marked blocks", "Blocks you mark with /fb boom add, drawn in red",
+                        new Toggle("Marked blocks", "Blocks you mark with /fs boom add, drawn in red",
                             () -> c.superboomMarked, v -> c.superboomMarked = v),
                         new Slider("Range", "How close to a target the block you look at may be (0 = on it)",
                             0, 3, 1, " blocks", () -> c.superboomRange, v -> c.superboomRange = (int) Math.round(v)))))),
             new Category("P3", List.of(
                 new Feature("Jump Rings",
-                    "Jumps at the edge of rings from /fb ring add, and at block edges inside rings from /fb ring edge. "
-                        + "/fb p3 clear removes every ring",
+                    "Jumps at the edge of rings from /fs ring add, and at block edges inside rings from /fs ring edge. "
+                        + "/fs p3 clear removes every ring",
                     () -> c.jumpRings, v -> c.jumpRings = v, List.of(
                         new Toggle("Edge rings", "After you walk into an edge ring, jumps at the edge of the block",
                             () -> c.edgeRings, v -> c.edgeRings = v),
@@ -94,7 +94,7 @@ final class GuiOptions {
                             "How far over the edge before it jumps (0 = at once). Never so far that you run off",
                             0, 0.25, 0.01, "", () -> c.edgeDistance, v -> c.edgeDistance = v))),
                 new Feature("Auto Bonzo",
-                    "Shoots Bonzo's Staff on its hotkey (Controls > Flawzer Addons) and at rings placed with /fb ring bonzo",
+                    "Shoots Bonzo's Staff on its hotkey (Controls > FSM) and at rings placed with /fs ring bonzo",
                     () -> c.autoBonzo, v -> c.autoBonzo = v, List.of(
                         new Toggle("Bonzo rings", "Shoots when you reach a bonzo ring",
                             () -> c.bonzoRings, v -> c.bonzoRings = v),

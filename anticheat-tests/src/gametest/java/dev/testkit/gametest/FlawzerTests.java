@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Flawzer Addons against GrimAC.
+ * FSM against GrimAC.
  *
  * <p>Every scenario first proves the feature actually did something (packets sent, jumps made), then runs
  * the positive control, so a clean result means "Grim watched this and said nothing", not "nothing happened".

@@ -35,7 +35,7 @@ import net.minecraft.world.phys.HitResult;
  * you have highlighted, and lets go as soon as either stops being true. Only highlighted blocks count, so it never
  * mines anything you did not mark.
  *
- * <p>The highlights are managed with {@code /fb blocks} (add, remove, color, list, clear, export, import) and saved
+ * <p>The highlights are managed with {@code /fs blocks} (add, remove, color, list, clear, export, import) and saved
  * in the config. Export and import go through the clipboard as JSON:
  * {@code [{"x":1,"y":2,"z":3,"color":"#55FFFF"}]}.
  */
@@ -169,7 +169,7 @@ public final class DungeonBreaker {
 
     // ----------------------------------------------------------------------------------------------- commands
 
-    /** {@code blocks ...}, attached under /fb and /flawzer. */
+    /** {@code blocks ...}, attached under /fs and /flawzer. */
     public static LiteralArgumentBuilder<FabricClientCommandSource> blocksCommand() {
         return Compat.literal("blocks")
             .executes(ctx -> help(ctx.getSource()))
@@ -194,10 +194,10 @@ public final class DungeonBreaker {
 
     private static int help(FabricClientCommandSource src) {
         msg(src, "Dungeon Breaker blocks (" + FlawzerConfig.INSTANCE.dungeonBreakerBlocks.size() + "):");
-        msg(src, " /fb blocks add [color] §7- highlight the block you look at");
-        msg(src, " /fb blocks remove §7- unhighlight the block you look at");
-        msg(src, " /fb blocks color <color> §7- recolour the block you look at");
-        msg(src, " /fb blocks list | clear | export | import [json]");
+        msg(src, " /fs blocks add [color] §7- highlight the block you look at");
+        msg(src, " /fs blocks remove §7- unhighlight the block you look at");
+        msg(src, " /fs blocks color <color> §7- recolour the block you look at");
+        msg(src, " /fs blocks list | clear | export | import [json]");
         msg(src, " §7Colours: #RRGGBB, RRGGBB or a name like cyan, light blue, red, gold");
         return 1;
     }
@@ -254,7 +254,7 @@ public final class DungeonBreaker {
         }
         Block existing = find(pos);
         if (existing == null) {
-            msg(src, "§c" + pos.toShortString() + " is not highlighted; use /fb blocks add " + colorArg);
+            msg(src, "§c" + pos.toShortString() + " is not highlighted; use /fs blocks add " + colorArg);
             return 0;
         }
         existing.color = color;

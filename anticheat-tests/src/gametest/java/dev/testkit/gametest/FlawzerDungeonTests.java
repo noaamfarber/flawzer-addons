@@ -532,7 +532,7 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
      * P3 rings with particles set to minimal: a jump ring and a bonzo ring ahead, placed with the real commands, and a
      * jump ring 40 blocks away behind a wall (past the old 32-block limit, and hidden from view). Each is checked by
      * the colour of its lines on screen: none with Show Rings off; jump and bonzo colours with it on; the far ring
-     * alone still shows; a new colour replaces the old; /fb p3 clear removes them all.
+     * alone still shows; a new colour replaces the old; /fs p3 clear removes them all.
      */
     private void rings(ClientGameTestContext ctx, TestSingleplayerContext world) {
         var s = world.getServer();
@@ -554,13 +554,13 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         });
         // Placed the way a player places them: stand there, run the command.
         arrive(ctx, world, 200.5, 101, 203.5, 0, 0);
-        command(ctx, "fb ring add 2");
+        command(ctx, "fs ring add 2");
         arrive(ctx, world, 196.5, 101, 207.5, 30, 60);
-        command(ctx, "fb ring bonzo 1.5");
+        command(ctx, "fs ring bonzo 1.5");
         arrive(ctx, world, 204.5, 101, 211.5, 0, 0);
-        command(ctx, "fb ring edge 1.5");
+        command(ctx, "fs ring edge 1.5");
         arrive(ctx, world, 203.5, 101, 236.5, 0, 0);
-        command(ctx, "fb ring add 2");
+        command(ctx, "fs ring add 2");
         arrive(ctx, world, 200.5, 101, 196.5, 0, 20);
         int placed = ctx.computeOnClient(mc -> FlawzerConfig.INSTANCE.rings.size());
         String particles = ctx.computeOnClient(mc -> String.valueOf(mc.options.particles().get()));
@@ -588,7 +588,7 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         ctx.waitTicks(3);
         frame(ctx, "sim-81-ring-colour-changed");
         Path recoloured = ctx.takeScreenshot("flawzer-world-14-rings-recoloured");
-        command(ctx, "fb p3 clear");
+        command(ctx, "fs p3 clear");
         int left = ctx.computeOnClient(mc -> FlawzerConfig.INSTANCE.rings.size());
         ctx.runOnClient(mc -> mc.gui.getChat().clearMessages(false));
         ctx.waitTicks(3);
@@ -601,14 +601,14 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         long[] clearPx = {pixelsNear(cleared, 0xFF55FF), pixelsNear(cleared, 0xFFAA00), pixelsNear(cleared, 0x55FF55)};
         log("rings (particles minimal), jump/bonzo/edge colour pixels: off " + offPx[0] + "/" + offPx[1] + "/" + offPx[2]
                 + ", on " + onPx[0] + "/" + onPx[1] + "/" + onPx[2] + "; far ring behind the wall alone " + farPx
-                + "; jump recoloured pink " + recolPx[0] + " (old colour " + recolPx[1] + "); after /fb p3 clear " + left
+                + "; jump recoloured pink " + recolPx[0] + " (old colour " + recolPx[1] + "); after /fs p3 clear " + left
                 + " rings, " + clearPx[0] + "/" + clearPx[1] + "/" + clearPx[2]);
         check(offPx[0] < 20 && offPx[1] < 20 && offPx[2] < 20, "ring colours on screen with Show Rings off");
         check(onPx[0] >= 300 && onPx[1] >= 100 && onPx[2] >= 100, "rings not drawn: " + onPx[0] + " jump, " + onPx[1]
                 + " bonzo, " + onPx[2] + " edge pixels");
         check(farPx >= 30, "the ring 40 blocks away behind the wall is not drawn: " + farPx);
         check(recolPx[0] >= 300 && recolPx[1] < 20, "new jump ring colour not used: " + recolPx[0] + " new, " + recolPx[1] + " old");
-        check(left == 0 && clearPx[0] < 20 && clearPx[1] < 20 && clearPx[2] < 20, "/fb p3 clear left " + left
+        check(left == 0 && clearPx[0] < 20 && clearPx[1] < 20 && clearPx[2] < 20, "/fs p3 clear left " + left
                 + " rings and " + clearPx[0] + "/" + clearPx[1] + "/" + clearPx[2] + " ring pixels");
 
         ctx.runOnClient(mc -> {
@@ -936,7 +936,7 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         int floorRange1 = boomAt(ctx, world, away, floor);
         ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.superboomCrackedWalls = false);
         look(ctx, marked);
-        command(ctx, "fb boom add");
+        command(ctx, "fs boom add");
         int markedOff = boomAt(ctx, world, away, marked);
         ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.superboomMarked = true);
         int markedOn = boomAt(ctx, world, away, marked);
@@ -1024,21 +1024,21 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
         for (int i = 0; i < door.length; i++) {
             look(ctx, Vec3.atCenterOf(door[i]).add(0, 0, -0.5));
             check(crosshairOn(ctx, door[i]), "premise: crosshair is not on " + door[i].toShortString());
-            command(ctx, "fb blocks add " + colours[i]);
+            command(ctx, "fs blocks add " + colours[i]);
         }
         BlockPos extra = new BlockPos(307, 102, 305);
         look(ctx, Vec3.atCenterOf(extra).add(0, 0, -0.5));
-        command(ctx, "fb blocks add blue");
-        command(ctx, "fb blocks color gold");
+        command(ctx, "fs blocks add blue");
+        command(ctx, "fs blocks color gold");
         int afterAdd = highlightCount(ctx);
         String extraColour = highlightColour(ctx, extra);
-        command(ctx, "fb blocks color cyan");
+        command(ctx, "fs blocks color cyan");
         String cyan = highlightColour(ctx, extra);
-        command(ctx, "fb blocks color light blue");
+        command(ctx, "fs blocks color light blue");
         String lightBlue = highlightColour(ctx, extra);
-        command(ctx, "fb blocks color Light_Blue");
+        command(ctx, "fs blocks color Light_Blue");
         String lightBlueAgain = highlightColour(ctx, extra);
-        command(ctx, "fb blocks remove");
+        command(ctx, "fs blocks remove");
         int afterRemove = highlightCount(ctx);
         log("dungeon breaker commands: " + afterAdd + " highlighted after add, recoloured to " + extraColour
                 + ", cyan " + cyan + ", light blue " + lightBlue + " (Light_Blue " + lightBlueAgain + "), "
@@ -1049,14 +1049,14 @@ public class FlawzerDungeonTests implements FabricClientGameTest {
                 "cyan / light blue names: got " + cyan + ", " + lightBlue + ", " + lightBlueAgain);
 
         // Export, clear, import: the same list comes back.
-        command(ctx, "fb blocks export");
+        command(ctx, "fs blocks export");
         String exported = ctx.computeOnClient(mc -> mc.keyboardHandler.getClipboard());
-        command(ctx, "fb blocks clear");
+        command(ctx, "fs blocks clear");
         int cleared = highlightCount(ctx);
-        command(ctx, "fb blocks import");
+        command(ctx, "fs blocks import");
         int imported = highlightCount(ctx);
         ctx.runOnClient(mc -> mc.keyboardHandler.setClipboard(""));
-        command(ctx, "fb blocks export");
+        command(ctx, "fs blocks export");
         String reexported = ctx.computeOnClient(mc -> mc.keyboardHandler.getClipboard());
         log("export/import: " + exported.length() + " chars exported, " + cleared + " after clear, " + imported
                 + " after import, round trip " + (exported.equals(reexported) ? "identical" : "DIFFERENT"));

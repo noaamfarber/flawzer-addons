@@ -26,9 +26,9 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.util.Mth;
 
 /**
- * The Flawzer Addons menu. Categories in a sidebar on the left; on the right, every feature of the selected category as
+ * The FSM menu. Categories in a sidebar on the left; on the right, every feature of the selected category as
  * a card with its switch and, under it, all of its options. Right-clicking a card folds its options away, and
- * right-clicking it again brings them back; folded cards are remembered in the config. Opened with {@code /fb},
+ * right-clicking it again brings them back; folded cards are remembered in the config. Opened with {@code /fs},
  * {@code /flawzer} or the menu key (Right Shift).
  *
  * <p>Text uses the bundled Onest font through vanilla's TrueType support. Minecraft samples font atlases without
@@ -118,7 +118,7 @@ public class FlawzerGui extends Screen {
     private double clipBottom = Double.POSITIVE_INFINITY;
 
     public FlawzerGui(Screen parent) {
-        super(Component.literal("Flawzer Addons"));
+        super(Component.literal("FSM"));
         this.parent = parent;
         this.category = Mth.clamp(this.category, 0, this.categories.size() - 1);
     }
@@ -216,7 +216,7 @@ public class FlawzerGui extends Screen {
             });
         }
 
-        text(g, "/fb  ·  Right Shift", SMALL, rx1 + 4, y + h - 30, FAINT);
+        text(g, "/fs  ·  Right Shift", SMALL, rx1 + 4, y + h - 30, FAINT);
         String version = FabricLoader.getInstance().getModContainer("flawzer")
             .map(m -> "v" + m.getMetadata().getVersion().getFriendlyString()).orElse("");
         text(g, ellipsize(version, SMALL, rx2 - rx1 - 4), SMALL, rx1 + 4, y + h - 18, FAINT);
