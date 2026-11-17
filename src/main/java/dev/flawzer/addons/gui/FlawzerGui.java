@@ -27,8 +27,9 @@ import net.minecraft.util.Mth;
 
 /**
  * The Flawzer Addons menu. Categories in a sidebar on the left; on the right, every feature of the selected category as
- * a card with its switch and, under it, all of its options. Opened with {@code /fb}, {@code /flawzer} or the menu key
- * (Right Shift).
+ * a card with its switch and, under it, all of its options. Right-clicking a card folds its options away, and
+ * right-clicking it again brings them back; folded cards are remembered in the config. Opened with {@code /fb},
+ * {@code /flawzer} or the menu key (Right Shift).
  *
  * <p>Text uses the bundled Onest font through vanilla's TrueType support. Minecraft samples font atlases without
  * smoothing, so the font is defined once per GUI scale ({@code assets/flawzer/font/<size>_<scale>.json}) and each
@@ -265,18 +266,28 @@ public class FlawzerGui extends Screen {
         }
     }
 
-    /** One feature: a header with its name, description and switch, then its options. Returns the card's height. */
+    /**
+     * One feature: a header with its name, description and switch, then its options unless the card is folded.
+     * Right-click anywhere on the card folds or unfolds it. Returns the card's height.
+     */
     private int drawCard(GuiGraphicsExtractor g, Feature feature, int x1, int y, int x2, int mouseX, int mouseY) {
         int w = x2 - x1;
         int sx = x2 - CARD_PAD - 22;
-        List<String> desc = wrap(feature.description(), SMALL, sx - x1 - CARD_PAD - 10, 2);
+        boolean foldable = !feature.options().isEmpty();
+        List<String> foldedList = FlawzerConfig.INSTANCE.collapsedFeatures;
+        boolean folded = foldable && foldedList.contains(feature.name());
+        // Room for the fold arrow left of the switch.
+        int textRight = sx - (foldable ? 22 : 10);
+        List<String> desc = wrap(feature.description(), SMALL, textRight - x1 - CARD_PAD, 2);
         int headerH = 30 + desc.size() * 10;
         int height = headerH;
-        for (Option option : feature.options()) {
-            height += optionHeight(option);
-        }
-        if (!feature.options().isEmpty()) {
-            height += CARD_BOTTOM;
+        if (!folded) {
+            for (Option option : feature.options()) {
+                height += optionHeight(option);
+            }
+            if (foldable) {
+                height += CARD_BOTTOM;
+            }
         }
 
         round(g, x1, y, x2, y + height, 8, SURFACE);
@@ -291,9 +302,31 @@ public class FlawzerGui extends Screen {
             ly += 10;
         }
         toggleSwitch(g, sx, y + (headerH - 12) / 2f, 22, 12, animate(feature.enabled(), on ? 1f : 0f, 16f));
+        if (foldable) {
+            // A small arrow: pointing down while the options show, right while they are folded away.
+            float ax = sx - 13;
+            float ay = y + headerH / 2f;
+            int arrow = folded ? MUTED : FAINT;
+            if (folded) {
+                line(g, ax - 1.5f, ay - 3, ax + 1.5f, ay, arrow);
+                line(g, ax + 1.5f, ay, ax - 1.5f, ay + 3, arrow);
+            } else {
+                line(g, ax - 3, ay - 1.5f, ax, ay + 1.5f, arrow);
+                line(g, ax, ay + 1.5f, ax + 3, ay - 1.5f, arrow);
+            }
+            // Right-click anywhere on the card; added before the rows so their left-click areas stay on top.
+            hit(x1, y, x2, y + height, 1, () -> {
+                if (!foldedList.remove(feature.name())) {
+                    foldedList.add(feature.name());
+                }
+            });
+        }
         hit(x1, y, x2, y + headerH, 0, () -> feature.setEnabled().accept(!on));
+        if (folded) {
+            return height;
+        }
 
-        if (!feature.options().isEmpty()) {
+        if (foldable) {
             rect(g, x1 + CARD_PAD, y + headerH - 1f / k, x2 - CARD_PAD, y + headerH, BORDER);
         }
         int oy = y + headerH;
@@ -727,6 +760,9 @@ public class FlawzerGui extends Screen {
     }
 
     private static String format(double v, double step) {
-        return step >= 1 ? String.valueOf(Math.round(v)) : String.format(Locale.ROOT, "%.1f", v);
+        if (step >= 1) {
+            return String.valueOf(Math.round(v));
+        }
+        return String.format(Locale.ROOT, step >= 0.1 ? "%.1f" : "%.2f", v);
     }
 }

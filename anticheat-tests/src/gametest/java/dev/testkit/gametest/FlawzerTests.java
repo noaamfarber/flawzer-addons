@@ -11,6 +11,7 @@ import net.fabricmc.fabric.api.client.gametest.v1.context.ClientGameTestContext;
 import net.minecraft.client.KeyMapping;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -44,9 +45,17 @@ public class FlawzerTests implements FabricClientGameTest {
         });
         each(() -> autoBonzoStanding(ctx));
         each(() -> autoBonzoSprinting(ctx));
+        each(() -> autoBonzoSwapModes(ctx));
         each(() -> jumpRings(ctx, "62-flawzer-jumpring-walk", false));
         each(() -> jumpRings(ctx, "63-flawzer-jumpring-sprint", true));
-        each(() -> bonzoRings(ctx));
+        each(() -> bonzoRings(ctx, "64-flawzer-bonzoring", TURN_TICKS));
+        // Turn time 0: the shot is due the tick the ring is reached, the case most likely to swap and use at once.
+        each(() -> bonzoRings(ctx, "66-flawzer-bonzoring-instant", 0));
+        // Vanilla sprint, the edge inside the ring; then 600 speed with the edge outside it (armed by walking in);
+        // then Edge distance 0.2, which must still jump that far over the edge.
+        each(() -> edgeRings(ctx, "67-flawzer-edgering", 0, 0.0, 1.0, 2.0, 2, new int[]{-30, -10, 10}, true));
+        each(() -> edgeRings(ctx, "68-flawzer-edgering-speed600", 600, 0.0, 4.0, 1.5, 3, new int[]{-30, 10, 50}, false));
+        each(() -> edgeRings(ctx, "69-flawzer-edgering-distance", 0, 0.2, 1.0, 2.0, 2, new int[]{-30, -10, 10}, true));
         for (int speed = 100; speed <= 700; speed += 100) {
             int s = speed;
             each(() -> jumpRingsAtSpeed(ctx, s));
@@ -146,6 +155,67 @@ public class FlawzerTests implements FabricClientGameTest {
                 });
     }
 
+    /**
+     * The swap switches, one key press each, standing still: Auto swap off with stone in hand, nothing at all; Auto swap
+     * on with Swap back off, one use and one slot change (to the staff), the hand left on it; Auto swap off with the staff
+     * now in hand, one use and no slot change. No 0-tick swap in any case.
+     */
+    private void autoBonzoSwapModes(ClientGameTestContext ctx) {
+        Scenario.run(ctx, "65-flawzer-autobonzo-swapmodes",
+                (server, s) -> TestMap.on(server)
+                        .platform(8)
+                        .catchFloor(140)
+                        .survival()
+                        .clearInventory()
+                        .command(GIVE_FILLER)
+                        .command(GIVE_STAFF)
+                        .spawn(0.5, 0.5, 0f)
+                        .build(),
+                (server, s) -> {
+                    KeyMapping key = setUpAutoBonzo(ctx, s);
+                    ctx.runOnClient(mc -> {
+                        FlawzerConfig.INSTANCE.bonzoAutoSwap = false;
+                        FlawzerConfig.INSTANCE.bonzoSwapBack = true;
+                    });
+                    int[] noSwap = bonzoPress(ctx, s, key);
+                    ctx.runOnClient(mc -> {
+                        FlawzerConfig.INSTANCE.bonzoAutoSwap = true;
+                        FlawzerConfig.INSTANCE.bonzoSwapBack = false;
+                    });
+                    int[] stay = bonzoPress(ctx, s, key);
+                    ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.bonzoAutoSwap = false);
+                    int[] held = bonzoPress(ctx, s, key);
+                    s.log("auto bonzo swap modes (uses / slot changes / hand on slot / 0-tick ticks): auto swap off, stone in hand "
+                            + Arrays.toString(noSwap) + "; swap back off " + Arrays.toString(stay) + "; auto swap off, staff in hand "
+                            + Arrays.toString(held));
+                    if (noSwap[0] != 0 || noSwap[1] != 0 || noSwap[2] != 1) {
+                        throw new AssertionError("Auto swap off with stone in hand still did something: " + Arrays.toString(noSwap));
+                    }
+                    if (stay[0] != 1 || stay[1] != 1 || stay[2] != STAFF_SLOT + 1 || stay[3] != 0) {
+                        throw new AssertionError("Swap back off: expected 1 use, 1 slot change, hand on the staff, no 0-tick swap; got "
+                                + Arrays.toString(stay));
+                    }
+                    if (held[0] != 1 || held[1] != 0 || held[2] != STAFF_SLOT + 1) {
+                        throw new AssertionError("Auto swap off, staff in hand: expected 1 use and no slot change; got "
+                                + Arrays.toString(held));
+                    }
+                    s.assertDetectorWorks();
+                });
+    }
+
+    /** One key press and the whole turn: {uses, slot changes, hand slot (1-based), server ticks with swap and use}. */
+    private static int[] bonzoPress(ClientGameTestContext ctx, Scenario s, KeyMapping key) {
+        ctx.waitTicks(10);
+        ctx.runOnClient(mc -> PacketTrace.start());
+        ctx.getInput().pressKey(key);
+        ctx.waitTicks(2 * TURN_TICKS + 10);
+        ctx.runOnClient(mc -> PacketTrace.stop());
+        SwapCheck.Result r = SwapCheck.run();
+        r.offending().forEach(line -> s.log("  0-tick swap in one server tick: " + line));
+        int hand = ctx.computeOnClient(mc -> mc.player.getInventory().getSelectedSlot()) + 1;
+        return new int[]{PacketTrace.sent("use_item"), PacketTrace.sent("set_carried_item"), hand, r.sameTick()};
+    }
+
     /** Pin the config, rebind the key to B, and prove the staff is where the mod will look for it. */
     private static KeyMapping setUpAutoBonzo(ClientGameTestContext ctx, Scenario s) {
         ctx.runOnClient(mc -> {
@@ -154,6 +224,8 @@ public class FlawzerTests implements FabricClientGameTest {
             FlawzerConfig.INSTANCE.bonzoPitch = BONZO_PITCH;
             FlawzerConfig.INSTANCE.bonzoTurnTicks = TURN_TICKS;
             FlawzerConfig.INSTANCE.bonzoJump = true;
+            FlawzerConfig.INSTANCE.bonzoAutoSwap = true;
+            FlawzerConfig.INSTANCE.bonzoSwapBack = true;
             mc.player.getInventory().setSelectedSlot(0);
             mc.player.setXRot(0f);
         });
@@ -223,6 +295,20 @@ public class FlawzerTests implements FabricClientGameTest {
         }
         if (swaps < presses * 2) {
             throw new AssertionError(presses + " presses but only " + swaps + " slot changes — the swap did not happen");
+        }
+        assertNoSameTickSwap(s);
+    }
+
+    /** No 0-tick swaps on the wire (see {@link SwapCheck}); the trace must hold at least one use. */
+    static void assertNoSameTickSwap(Scenario s) {
+        SwapCheck.Result r = SwapCheck.run();
+        r.offending().forEach(line -> s.log("  0-tick swap in one server tick: " + line));
+        s.log("swap check: " + r.summary());
+        if (r.uses() == 0) {
+            throw new AssertionError("premise: no use in the trace, so nothing was checked");
+        }
+        if (r.sameTick() > 0) {
+            throw new AssertionError(r.sameTick() + " server tick(s) changed the held slot and used an item (0-tick swap)");
         }
     }
 
@@ -323,8 +409,8 @@ public class FlawzerTests implements FabricClientGameTest {
     // ---------------------------------------------------------------------------------------- Bonzo rings
 
     /** Walk through five bonzo rings aimed at the ground: each one must snap the aim, use the staff and bounce. */
-    private void bonzoRings(ClientGameTestContext ctx) {
-        Scenario.run(ctx, "64-flawzer-bonzoring",
+    private void bonzoRings(ClientGameTestContext ctx, String name, int turnTicks) {
+        Scenario.run(ctx, name,
                 (server, s) -> runway(TestMap.on(server))
                         .survival()
                         .clearInventory()
@@ -341,6 +427,7 @@ public class FlawzerTests implements FabricClientGameTest {
                         resetConfig();
                         FlawzerConfig.INSTANCE.autoBonzo = true;
                         FlawzerConfig.INSTANCE.bonzoRings = true;
+                        FlawzerConfig.INSTANCE.bonzoTurnTicks = turnTicks;
                         for (double x : ringX) {
                             // Yaw -90 keeps the player going along +x; pitch 90 shoots straight into the ground.
                             FlawzerConfig.INSTANCE.rings.add(JumpRings.Ring.bonzo(x, groundY, 0.5, 1.5, -90f, 90f));
@@ -652,6 +739,125 @@ public class FlawzerTests implements FabricClientGameTest {
                     if (PacketTrace.sent("use_item") < gapStart.length) {
                         throw new AssertionError("the staff was used " + PacketTrace.sent("use_item") + " times for "
                                 + gapStart.length + " bonzo rings");
+                    }
+                    assertNoSameTickSwap(s);
+                    s.assertDetectorWorks();
+                });
+    }
+
+    // ---------------------------------------------------------------------------------------- Edge rings
+
+    /**
+     * Sprint along a runway with three gaps and an edge ring before each, plus one more edge ring on solid ground as a
+     * control. Every gap must be jumped from its edge, never a fall, and no jump in the control ring.
+     *
+     * @param speed      SkyBlock Speed (0 = vanilla)
+     * @param distance   Edge distance setting
+     * @param ringBefore how far before the gap's edge the ring's centre is; with {@code radius} below it, the edge is
+     *                   outside the ring, so the ring must stay armed from walking in to the edge
+     * @param strict     the takeoff must have the front of the hitbox at least {@code distance} over the edge and the back
+     *                   still on the block; otherwise (fast) it must be no earlier than one step before the edge
+     */
+    private void edgeRings(ClientGameTestContext ctx, String name, int speed, double distance, double ringBefore,
+                           double radius, int gapWidth, int[] gapStart, boolean strict) {
+        Scenario.run(ctx, name,
+                (server, s) -> {
+                    TestMap map = runway(TestMap.on(server));
+                    for (int g : gapStart) {
+                        map.fill(g, TestMap.GROUND_Y, -6, g + gapWidth - 1, TestMap.GROUND_Y, 6, "air");
+                    }
+                    map.survival().clearInventory();
+                    if (speed > 0) {
+                        map.command(speedCommand(speed));
+                    }
+                    map.spawn(-55.5, 0.5, -90f).build();
+                },
+                (server, s) -> {
+                    double groundY = s.playerPosition()[1];
+                    double controlX = -48;
+                    ctx.runOnClient(mc -> {
+                        resetConfig();
+                        FlawzerConfig c = FlawzerConfig.INSTANCE;
+                        c.jumpRings = true;
+                        c.edgeRings = true;
+                        c.edgeDistance = distance;
+                        c.rings.add(JumpRings.Ring.edge(controlX, groundY, 0.5, 1.5));
+                        for (int g : gapStart) {
+                            c.rings.add(JumpRings.Ring.edge(g - ringBefore, groundY, 0.5, radius));
+                        }
+                    });
+                    ctx.runOnClient(mc -> PacketTrace.start());
+                    ctx.getInput().holdKey(o -> o.keyUp);
+                    ctx.getInput().holdKey(o -> o.keySprint);
+                    int jumps = 0;
+                    int goodTakeoffs = 0;
+                    int controlJumps = 0;
+                    double lowest = groundY;
+                    double fastest = 0;
+                    boolean wasOnGround = true;
+                    double lastGroundX = -55.5;
+                    double groundStep = 0;
+                    int lastGap = gapStart[gapStart.length - 1];
+                    for (int tick = 0; tick < 600; tick++) {
+                        ctx.waitTick();
+                        double[] at = ctx.computeOnClient(mc -> new double[]{
+                                mc.player.getX(), mc.player.getY(), mc.player.onGround() ? 1 : 0});
+                        boolean onGround = at[2] > 0;
+                        lowest = Math.min(lowest, at[1]);
+                        if (wasOnGround && !onGround && at[1] > groundY) {
+                            jumps++;
+                            // Where it took off from: the last position on the ground, and that tick's step.
+                            double from = lastGroundX;
+                            if (Math.abs(from - controlX) < 2.0) {
+                                controlJumps++;
+                            }
+                            String where = "no gap ahead";
+                            for (int g : gapStart) {
+                                double front = from + 0.3 - g;
+                                double back = from - 0.3 - g;
+                                if (from > g - 6 && from < g + 1) {
+                                    boolean good = back < 0 && (strict ? front >= distance - 0.01
+                                            : front > -(groundStep * 1.25 + 0.05));
+                                    if (good) {
+                                        goodTakeoffs++;
+                                    }
+                                    where = String.format(Locale.ROOT, "edge x=%d: hitbox front %+.2f, back %+.2f past it, "
+                                            + "step %.2f%s", g, front, back, groundStep, good ? "" : "  <- not at the edge");
+                                }
+                            }
+                            s.log(String.format(Locale.ROOT, " jump %d from x=%.2f (tick %d): %s", jumps, from, tick, where));
+                        }
+                        if (onGround) {
+                            groundStep = at[0] - lastGroundX;
+                            fastest = Math.max(fastest, groundStep);
+                            lastGroundX = at[0];
+                        }
+                        wasOnGround = onGround;
+                        if (at[0] > lastGap + 20) {
+                            break;
+                        }
+                    }
+                    ctx.getInput().releaseKey(o -> o.keySprint);
+                    ctx.getInput().releaseKey(o -> o.keyUp);
+                    ctx.waitTicks(20);
+                    ctx.runOnClient(mc -> PacketTrace.stop());
+                    double endX = s.playerPosition()[0];
+                    s.log(String.format(Locale.ROOT, "edge rings (speed %d, edge distance %.2f, ring %.1f before the edge, radius "
+                            + "%.1f): ended at x=%.1f, fastest %.2f blocks/tick on the ground, %d jumps, %d from the edge "
+                            + "of a gap, %d in the control ring, lowest y %.2f (ground %.2f)", speed, distance, ringBefore, radius,
+                            endX, fastest, jumps, goodTakeoffs, controlJumps, lowest, groundY));
+                    if (endX < lastGap + 5) {
+                        throw new AssertionError("only reached x=" + endX + " — the run did not cross the gaps");
+                    }
+                    if (lowest < groundY - 0.5) {
+                        throw new AssertionError("fell into a gap (lowest y " + lowest + ")");
+                    }
+                    if (controlJumps != 0) {
+                        throw new AssertionError(controlJumps + " jump(s) in the edge ring on solid ground");
+                    }
+                    if (goodTakeoffs != gapStart.length || jumps != gapStart.length) {
+                        throw new AssertionError("expected " + gapStart.length + " jumps, each from a gap's edge; got "
+                                + jumps + " jumps, " + goodTakeoffs + " from an edge");
                     }
                     s.assertDetectorWorks();
                 });

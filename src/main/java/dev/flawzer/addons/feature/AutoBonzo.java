@@ -2,6 +2,8 @@ package dev.flawzer.addons.feature;
 
 import dev.flawzer.addons.compat.Compat;
 import dev.flawzer.addons.config.FlawzerConfig;
+import dev.flawzer.addons.feature.dungeons.Superboom;
+import dev.flawzer.addons.util.Ticks;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.KeyMapping.Category;
@@ -14,6 +16,11 @@ import net.minecraft.world.item.ItemStack;
 
 /**
  * Auto Bonzo: swap to Bonzo's Staff, turn to the aim, use it, then turn back to where you were looking.
+ *
+ * <p>No 0-tick swaps: the swap to the staff, the use and the swap back are each in a different tick. The staff is
+ * used at the earliest the tick after the swap went out, and the old slot comes back at the earliest the tick after
+ * the use, whatever the turn time. ({@link Ticks} counts the ticks; a tick's held-slot packet goes out in that same
+ * tick, before its movement.) It does not start while Superboom is swapping, and Superboom waits for it.
  *
  * <p>The turn is spread over {@link FlawzerConfig#bonzoTurnTicks} ticks each way, eased in and out, instead of a
  * one-tick snap: a smooth turn is what a player's mouse does, and a 90-degree jump in a single tick is not.
@@ -40,6 +47,11 @@ public final class AutoBonzo {
     private static final int JUMP_LEAD = 3;
     /** Whether this shot still has its jump to do. */
     private static boolean jumpPending;
+    /** The tick ({@link Ticks}) the staff was swapped to, and the tick it was used. */
+    private static long swapTick;
+    private static long useTick;
+    /** Whether the old slot is back after this shot. */
+    private static boolean restored = true;
 
     private AutoBonzo() {
     }
@@ -69,16 +81,21 @@ public final class AutoBonzo {
                 if (jumpPending && ticks - step <= JUMP_LEAD + 1) {
                     jumpIfGrounded(mc, p);
                 }
-                if (turn(p)) {
-                    // Aimed: fire with the aim this tick's packet carries, then put the slot back and turn home.
+                // Aimed, and not the tick the staff was swapped to: fire with the aim this tick's packet carries,
+                // then turn home. The slot goes back next tick (RETURN), not in this one.
+                if (turn(p) && Ticks.now() > swapTick) {
                     mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
-                    p.getInventory().setSelectedSlot(savedSlot);
+                    useTick = Ticks.now();
                     startTurn(p, savedYaw, savedPitch);
                     stage = Stage.RETURN;
                 }
             }
             case RETURN -> {
-                if (turn(p)) {
+                if (!restored && Ticks.now() > useTick) {
+                    p.getInventory().setSelectedSlot(savedSlot);
+                    restored = true;
+                }
+                if (turn(p) && restored) {
                     stage = Stage.IDLE;
                 }
             }
@@ -98,7 +115,7 @@ public final class AutoBonzo {
     }
 
     private static void begin(LocalPlayer p, float yaw, float pitch) {
-        if (!switchToStaff(p)) {
+        if (Superboom.busy() || !switchToStaff(p)) {
             return;
         }
         startTurn(p, yaw, pitch);
@@ -143,23 +160,44 @@ public final class AutoBonzo {
         return step >= ticks;
     }
 
+    /**
+     * Get the staff into the hand. Already held: nothing to swap, and nothing to swap back. Otherwise, with Auto swap on,
+     * swap to it from the hotbar, and back after the shot if Swap back is on (off: the hand stays on the staff); with
+     * Auto swap off, no shot.
+     */
     private static boolean switchToStaff(LocalPlayer p) {
-        int slot = findStaff(p);
-        if (slot < 0) {
-            Compat.actionBar(p, Component.literal("§c[FA] No Bonzo's Staff in your hotbar"));
-            return false;
-        }
         savedSlot = p.getInventory().getSelectedSlot();
         savedYaw = p.getYRot();
         savedPitch = p.getXRot();
+        if (isStaff(p.getInventory().getItem(savedSlot))) {
+            // No swap went out, so no tick to wait for before the use.
+            swapTick = Ticks.now() - 1;
+            restored = true;
+            return true;
+        }
+        if (!FlawzerConfig.INSTANCE.bonzoAutoSwap) {
+            Compat.actionBar(p, Component.literal("§c[FS] Hold Bonzo's Staff (Auto swap is off)"));
+            return false;
+        }
+        int slot = findStaff(p);
+        if (slot < 0) {
+            Compat.actionBar(p, Component.literal("§c[FS] No Bonzo's Staff in your hotbar"));
+            return false;
+        }
         p.getInventory().setSelectedSlot(slot);
+        swapTick = Ticks.now();
+        // Swap back off: there is nothing to restore, the hand stays on the staff.
+        restored = !FlawzerConfig.INSTANCE.bonzoSwapBack;
         return true;
+    }
+
+    private static boolean isStaff(ItemStack stack) {
+        return !stack.isEmpty() && stack.getHoverName().getString().contains("Bonzo's Staff");
     }
 
     private static int findStaff(LocalPlayer p) {
         for (int i = 0; i < 9; i++) {
-            ItemStack stack = p.getInventory().getItem(i);
-            if (!stack.isEmpty() && stack.getHoverName().getString().contains("Bonzo's Staff")) {
+            if (isStaff(p.getInventory().getItem(i))) {
                 return i;
             }
         }

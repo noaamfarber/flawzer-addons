@@ -29,6 +29,11 @@ dependencies {
 	// GrimAC persists violations to SQLite and refuses to start without the driver, which its Fabric
 	// build does not bundle. Runtime only: a fixture for the test server, never shipped.
 	runtimeOnly "org.xerial:sqlite-jdbc:${project.sqlite_version}"
+
+	// Signs the test client in with the user's own Minecraft account, for live runs on a public anticheat test
+	// server (-Plive). Off unless devauth.enabled is set; the user signs in themselves, the tokens stay in
+	// ~/.dev-auth-neo. 1.1.1 is the build for 26.1.2.
+	localRuntime "net.litetex.mcm:dev-auth-neo:1.1.1"
 }
 
 // --- the companion server mod ---------------------------------------------------------------------
@@ -259,6 +264,20 @@ tasks.matching { it.name == "runClientGameTest" }.configureEach {
 	// objects". prepareTestServer takes the jar out of the staged server for this run.
 	if (project.hasProperty("nogrim")) {
 		systemProperty "testkit.nogrim", "true"
+	}
+	// Live run on modern.anticheat-test.com with the user's account:  -Plive -Pscenario=98-flawzer-live-explore
+	// Sign-in: -Pdevauthflow=auth-code-embedded (default: Minecraft's own login in a Chromium window DevAuth Neo
+	// downloads once, ~150 MB) or auth-code-external (your own browser, through DevAuth's app registration).
+	if (project.hasProperty("live")) {
+		systemProperty "testkit.live", "true"
+		// Which anticheats the live ring test runs under:  -Pacs=Matrix,FairPlay
+		if (project.hasProperty("acs")) {
+			systemProperty "testkit.live.acs", project.property("acs")
+		}
+		systemProperty "devauth.enabled", "1"
+		systemProperty "devauth.account", "main"
+		systemProperty "devauth.microsoft.oauth2.grant-flow",
+				project.findProperty("devauthflow") ?: "auth-code-embedded"
 	}
 	// Point a scenario that benches on a saved world at a different save:  -Pworld=<folder under run/saves>
 	if (project.hasProperty("world")) {

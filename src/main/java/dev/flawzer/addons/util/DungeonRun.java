@@ -30,8 +30,8 @@ public final class DungeonRun {
             return;
         }
         line = line.trim();
-        // ZACA ignores its own "[ZACA]" messages; this mod's own are "[FA]".
-        if (line.startsWith("[FA]")) {
+        // ZACA ignores its own "[ZACA]" messages; this mod's own are "[FS]".
+        if (line.startsWith("[FS]")) {
             return;
         }
         Matcher entered = ENTERED.matcher(line);

@@ -34,6 +34,8 @@ public class FlawzerGrimTests implements FabricClientGameTest {
         each(() -> terminalTriggerbot(ctx));
         each(() -> cauldronTriggerbot(ctx));
         each(() -> dungeonBreaker(ctx));
+        each(() -> superboom(ctx));
+        each(() -> superboomSwapModes(ctx));
         ctx.runOnClient(mc -> allOff());
     }
 
@@ -271,6 +273,164 @@ public class FlawzerGrimTests implements FabricClientGameTest {
                 });
     }
 
+    // ---------------------------------------------------------------------------------------------- superboom
+
+    /**
+     * A cracked stone brick wall 2.5 blocks ahead, in a dungeon by the sidebar, with Superboom TNT in hotbar slot 5 and
+     * a stick in hand. Staring at the wall for 3 seconds: exactly one right-click on it (one boom per look), the slot
+     * swapped to the TNT and back, and no server tick that both changes the held slot and uses it.
+     */
+    private void superboom(ClientGameTestContext ctx) {
+        Scenario.run(ctx, "93-flawzer-grim-superboom",
+                (server, s) -> TestMap.on(server)
+                        .platform(8)
+                        .walls(3)
+                        .fill(-1, 151, 3, 1, 153, 3, "cracked_stone_bricks")
+                        .survival()
+                        .clearInventory()
+                        .command("item replace entity @p hotbar.0 with minecraft:stick")
+                        .command("item replace entity @p hotbar.4 with minecraft:tnt[custom_name=\"Superboom TNT\","
+                                + "custom_data={id:\"SUPERBOOM_TNT\"}] 16")
+                        .command("scoreboard objectives add fsb dummy \"SKYBLOCK\"")
+                        .command("scoreboard objectives setdisplay sidebar fsb")
+                        .command("team add fsbdungeon")
+                        .command("team modify fsbdungeon prefix \"The Catacombs (F7)\"")
+                        .command("team join fsbdungeon cata")
+                        .command("scoreboard players set cata fsb 1")
+                        .spawn(0.5, 0.5, 0f, 0f)
+                        .build(),
+                (server, s) -> {
+                    ctx.runOnClient(mc -> {
+                        allOff();
+                        FlawzerConfig c = FlawzerConfig.INSTANCE;
+                        c.superboomGates = false;
+                        c.superboomCrackedWalls = true;
+                        c.superboomMarked = false;
+                        c.superboomRange = 1;
+                        c.superboomAutoSwap = true;
+                        c.superboomSwapBack = true;
+                        mc.player.getInventory().setSelectedSlot(0);
+                    });
+                    // The sidebar is read once a second.
+                    ctx.waitTicks(30);
+                    String target = ctx.computeOnClient(mc -> mc.hitResult instanceof BlockHitResult b
+                            ? b.getBlockPos().toShortString() : String.valueOf(mc.hitResult.getType()));
+                    String held = ctx.computeOnClient(mc -> mc.player.getMainHandItem().getHoverName().getString());
+                    String slot4 = ctx.computeOnClient(mc -> mc.player.getInventory().getItem(4).getHoverName().getString());
+                    boolean dungeon = ctx.computeOnClient(mc -> dev.flawzer.addons.util.SkyblockState.isInDungeon());
+                    check(s, target.equals("0, 152, 3") && held.equals("Stick") && slot4.equals("Superboom TNT") && dungeon,
+                            "premise: crosshair on the wall, stick in hand, TNT in slot 5, in a dungeon; got " + target + ", "
+                                    + held + ", " + slot4 + ", dungeon " + dungeon);
+
+                    ctx.runOnClient(mc -> PacketTrace.start());
+                    ctx.waitTicks(20);
+                    int off = PacketTrace.sent("use_item_on") + PacketTrace.sent("set_carried_item");
+                    check(s, off == 0, "control: " + off + " use/slot packets with the feature off");
+
+                    ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.superboom = true);
+                    ctx.waitTicks(60);
+                    ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.superboom = false);
+                    ctx.waitTicks(5);
+                    ctx.runOnClient(mc -> PacketTrace.stop());
+                    int uses = PacketTrace.sent("use_item_on");
+                    int swaps = PacketTrace.sent("set_carried_item");
+                    int selected = ctx.computeOnClient(mc -> mc.player.getInventory().getSelectedSlot());
+                    SwapCheck.Result r = SwapCheck.run();
+                    r.offending().forEach(line -> s.log("  0-tick swap in one server tick: " + line));
+                    s.log("superboom: 3 s looking at the cracked wall: " + uses + " use_item_on, " + swaps
+                            + " set_carried_item, hand back on slot " + (selected + 1) + "; swap check: " + r.summary());
+                    check(s, uses == 1, "expected exactly one right-click on the wall (one per look), got " + uses);
+                    check(s, swaps == 2 && selected == 0, "expected a swap to the TNT and one back to slot 1; got " + swaps
+                            + " slot changes, hand on slot " + (selected + 1));
+                    check(s, r.sameTick() == 0, r.sameTick() + " server tick(s) changed the held slot and used the TNT (0-tick swap)");
+                    s.assertDetectorWorks();
+                });
+    }
+
+    /**
+     * The swap switches, on the same wall: Auto swap off with a stick in hand, nothing at all; Auto swap on with Swap back
+     * off, one right-click and one slot change (to the TNT), the hand left on it; Auto swap off with the TNT now in hand,
+     * one right-click and no slot change. Between cases a server teleport turns the player away and back (the server
+     * sets that look, so the anticheat does not judge it), which re-arms it. No 0-tick swap in any case.
+     */
+    private void superboomSwapModes(ClientGameTestContext ctx) {
+        Scenario.run(ctx, "94-flawzer-grim-superboom-swapmodes",
+                (server, s) -> TestMap.on(server)
+                        .platform(8)
+                        .walls(3)
+                        .fill(-1, 151, 3, 1, 153, 3, "cracked_stone_bricks")
+                        .survival()
+                        .clearInventory()
+                        .command("item replace entity @p hotbar.0 with minecraft:stick")
+                        .command("item replace entity @p hotbar.4 with minecraft:tnt[custom_name=\"Superboom TNT\","
+                                + "custom_data={id:\"SUPERBOOM_TNT\"}] 16")
+                        .command("scoreboard objectives add fsb dummy \"SKYBLOCK\"")
+                        .command("scoreboard objectives setdisplay sidebar fsb")
+                        .command("team add fsbdungeon")
+                        .command("team modify fsbdungeon prefix \"The Catacombs (F7)\"")
+                        .command("team join fsbdungeon cata")
+                        .command("scoreboard players set cata fsb 1")
+                        .spawn(0.5, 0.5, 0f, 0f)
+                        .build(),
+                (server, s) -> {
+                    ctx.runOnClient(mc -> {
+                        allOff();
+                        FlawzerConfig c = FlawzerConfig.INSTANCE;
+                        c.superboomGates = false;
+                        c.superboomCrackedWalls = true;
+                        c.superboomMarked = false;
+                        c.superboomRange = 1;
+                        c.superboomAutoSwap = false;
+                        c.superboomSwapBack = true;
+                        mc.player.getInventory().setSelectedSlot(0);
+                    });
+                    ctx.waitTicks(30);
+                    String target = ctx.computeOnClient(mc -> mc.hitResult instanceof BlockHitResult b
+                            ? b.getBlockPos().toShortString() : String.valueOf(mc.hitResult.getType()));
+                    boolean dungeon = ctx.computeOnClient(mc -> dev.flawzer.addons.util.SkyblockState.isInDungeon());
+                    check(s, target.equals("0, 152, 3") && dungeon, "premise: crosshair on the wall in a dungeon; got " + target
+                            + ", dungeon " + dungeon);
+                    int[] noSwap = boomCase(ctx, server, s, () -> FlawzerConfig.INSTANCE.superboom = true);
+                    int[] stay = boomCase(ctx, server, s, () -> {
+                        FlawzerConfig.INSTANCE.superboomAutoSwap = true;
+                        FlawzerConfig.INSTANCE.superboomSwapBack = false;
+                    });
+                    int[] held = boomCase(ctx, server, s, () -> FlawzerConfig.INSTANCE.superboomAutoSwap = false);
+                    ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.superboom = false);
+                    s.log("superboom swap modes (right-clicks / slot changes / hand on slot / 0-tick ticks): auto swap off, stick "
+                            + "in hand " + java.util.Arrays.toString(noSwap) + "; swap back off " + java.util.Arrays.toString(stay)
+                            + "; auto swap off, TNT in hand " + java.util.Arrays.toString(held));
+                    check(s, noSwap[0] == 0 && noSwap[1] == 0 && noSwap[2] == 1,
+                            "Auto swap off with a stick in hand still did something: " + java.util.Arrays.toString(noSwap));
+                    check(s, stay[0] == 1 && stay[1] == 1 && stay[2] == 5 && stay[3] == 0,
+                            "Swap back off: expected 1 right-click, 1 slot change, hand on slot 5, no 0-tick swap; got "
+                                    + java.util.Arrays.toString(stay));
+                    check(s, held[0] == 1 && held[1] == 0 && held[2] == 5,
+                            "Auto swap off, TNT in hand: expected 1 right-click and no slot change; got " + java.util.Arrays.toString(held));
+                    s.assertDetectorWorks();
+                });
+    }
+
+    /**
+     * Turn away with a server teleport, change the settings there (so nothing fires on the old look), then turn back and
+     * look at the wall for 40 ticks: {right-clicks, slot changes, hand slot (1-based), server ticks that both changed the
+     * slot and used}.
+     */
+    private static int[] boomCase(ClientGameTestContext ctx, TestServer server, Scenario s, Runnable settings) {
+        server.command("tp @p 0.5 151 0.5 0 -70");
+        ctx.waitTicks(30);
+        ctx.runOnClient(mc -> settings.run());
+        ctx.waitTicks(2);
+        ctx.runOnClient(mc -> PacketTrace.start());
+        server.command("tp @p 0.5 151 0.5 0 0");
+        ctx.waitTicks(40);
+        ctx.runOnClient(mc -> PacketTrace.stop());
+        SwapCheck.Result r = SwapCheck.run();
+        r.offending().forEach(line -> s.log("  0-tick swap in one server tick: " + line));
+        int hand = ctx.computeOnClient(mc -> mc.player.getInventory().getSelectedSlot()) + 1;
+        return new int[]{PacketTrace.sent("use_item_on"), PacketTrace.sent("set_carried_item"), hand, r.sameTick()};
+    }
+
     // -------------------------------------------------------------------------------------------- helpers
 
     private static void allOff() {
@@ -279,6 +439,7 @@ public class FlawzerGrimTests implements FabricClientGameTest {
         c.relics = c.cauldronTriggerbot = c.relicRenderSpawnBox = false;
         c.terminals = c.terminalTriggerbot = c.terminalShowHitbox = false;
         c.dungeonBreaker = false;
+        c.superboom = false;
         FlawzerConfig.save();
     }
 
