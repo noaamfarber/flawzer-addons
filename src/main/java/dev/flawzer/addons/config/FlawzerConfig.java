@@ -64,6 +64,8 @@ public class FlawzerConfig {
     public boolean dungeonBreaker = false;
     public boolean dungeonBreakerTriggerbot = true;
     public boolean dungeonBreakerHighlight = true;
+    /** Swap to the Dungeonbreaker when you look at a highlighted block (never in the tick of a click or mining). */
+    public boolean dungeonBreakerAutoSwap = true;
     public List<DungeonBreaker.Block> dungeonBreakerBlocks = new ArrayList<>();
 
     // Superboom triggerbot: off by default; once on, the F7 gates and cracked walls are targets, marked blocks are not.

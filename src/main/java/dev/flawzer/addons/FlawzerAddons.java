@@ -2,11 +2,14 @@ package dev.flawzer.addons;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
+import com.mojang.brigadier.arguments.StringArgumentType;
 import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import dev.flawzer.addons.compat.Compat;
 import dev.flawzer.addons.config.FlawzerConfig;
 import dev.flawzer.addons.feature.AutoBonzo;
+import dev.flawzer.addons.feature.DungeonBreakerSwap;
 import dev.flawzer.addons.feature.JumpRings;
+import dev.flawzer.addons.feature.P3Config;
 import dev.flawzer.addons.feature.dungeons.DungeonBreaker;
 import dev.flawzer.addons.feature.dungeons.LeverTriggerbot;
 import dev.flawzer.addons.feature.dungeons.Relics;
@@ -29,6 +32,7 @@ import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents.EndTic
 import net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.KeyMapping;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.network.chat.Component;
@@ -59,6 +63,8 @@ public class FlawzerAddons implements ClientModInitializer {
             LeverTriggerbot.tick(client);
             DungeonBreaker.tick(client);
             Superboom.tick(client);
+            // Last: after the Dungeon Breaker triggerbot, so its left click is never in the tick of this swap.
+            DungeonBreakerSwap.tick(client);
         });
         ClientTickEvents.END_CLIENT_TICK.register((EndTick)client -> {
             SkyblockState.tick(client);
@@ -105,7 +111,14 @@ public class FlawzerAddons implements ClientModInitializer {
                     .then(ringCommand())
                     .then(Compat.literal("p3")
                         .executes(ctx -> p3Help(ctx.getSource()))
-                        .then(Compat.literal("clear").executes(ctx -> clearP3(ctx.getSource())))));
+                        .then(Compat.literal("clear").executes(ctx -> clearP3(ctx.getSource())))
+                        .then(Compat.literal("export").executes(ctx -> exportP3(ctx.getSource())))
+                        .then(Compat.literal("import")
+                            .executes(ctx -> importP3(ctx.getSource(),
+                                Minecraft.getInstance().keyboardHandler.getClipboard(), "clipboard"))
+                            .then(Compat.argument("json", StringArgumentType.greedyString())
+                                .executes(ctx -> importP3(ctx.getSource(),
+                                    StringArgumentType.getString(ctx, "json"), "command"))))));
             }
         });
         LOGGER.info("FSM client loaded");
@@ -133,11 +146,33 @@ public class FlawzerAddons implements ClientModInitializer {
 
     private static int p3Help(FabricClientCommandSource src) {
         msg(src, "P3 rings (" + FlawzerConfig.INSTANCE.rings.size() + "):");
-        msg(src, " /fs ring add [radius] §7- jump ring where you stand");
+        msg(src, " /fs ring add [radius] §7- jump ring where you stand: jumps when you step in");
         msg(src, " /fs ring edge [radius] §7- edge ring: jumps at block edges inside it");
         msg(src, " /fs ring bonzo [radius] §7- bonzo ring, aimed where you look");
         msg(src, " /fs ring remove | list");
+        msg(src, " /fs p3 export §7- copy every ring and P3 setting to your clipboard");
+        msg(src, " /fs p3 import [json] §7- replace them from your clipboard (or the json given)");
         msg(src, " /fs p3 clear §7- remove every jump, edge and bonzo ring");
+        return 1;
+    }
+
+    /** The whole P3 config (rings and P3 settings) to the clipboard. */
+    private static int exportP3(FabricClientCommandSource src) {
+        Minecraft.getInstance().keyboardHandler.setClipboard(P3Config.export());
+        msg(src, "Copied the P3 config (" + FlawzerConfig.INSTANCE.rings.size() + " ring(s) and the P3 settings) to your clipboard");
+        return 1;
+    }
+
+    private static int importP3(FabricClientCommandSource src, String json, String from) {
+        P3Config.Result r;
+        try {
+            r = P3Config.importFrom(json);
+        } catch (IllegalArgumentException e) {
+            msg(src, "§cCould not import the P3 config from the " + from + ": " + e.getMessage() + ". Nothing was changed");
+            return 0;
+        }
+        msg(src, "Imported the P3 config from the " + from + ": " + r.jump() + " jump, " + r.edge() + " edge and "
+            + r.bonzo() + " bonzo ring(s), " + r.settings() + " setting(s)");
         return 1;
     }
 
@@ -167,7 +202,8 @@ public class FlawzerAddons implements ClientModInitializer {
 
     private static int addRing(FabricClientCommandSource src, double radius) {
         LocalPlayer p = src.getPlayer();
-        FlawzerConfig.INSTANCE.rings.add(new JumpRings.Ring(p.getX(), p.getY(), p.getZ(), radius));
+        // You are standing in it already: it jumps the next time you step in, not now.
+        FlawzerConfig.INSTANCE.rings.add(new JumpRings.Ring(p.getX(), p.getY(), p.getZ(), radius).placedHere());
         FlawzerConfig.save();
         msg(src, String.format("Added ring (radius %.1f) at your position", radius));
         return 1;

@@ -67,7 +67,10 @@ final class GuiOptions {
                             "Holds left click while the Dungeonbreaker is in hand and you look at a highlighted block",
                             () -> c.dungeonBreakerTriggerbot, v -> c.dungeonBreakerTriggerbot = v),
                         new Toggle("Show highlights", "Draws your highlighted blocks in their colours",
-                            () -> c.dungeonBreakerHighlight, v -> c.dungeonBreakerHighlight = v))),
+                            () -> c.dungeonBreakerHighlight, v -> c.dungeonBreakerHighlight = v),
+                        new Toggle("Auto swap",
+                            "Swaps to the Dungeonbreaker when you look at a highlighted block. Never in the tick of a click",
+                            () -> c.dungeonBreakerAutoSwap, v -> c.dungeonBreakerAutoSwap = v))),
                 new Feature("Superboom",
                     "Left-clicks Superboom TNT on a gate, cracked wall or marked block you look at. Swaps never in one tick",
                     () -> c.superboom, v -> c.superboom = v, List.of(
@@ -86,7 +89,7 @@ final class GuiOptions {
                         new Slider("Range", "How close to a target the block you look at may be (0 = on it)",
                             0, 3, 1, " blocks", () -> c.superboomRange, v -> c.superboomRange = (int) Math.round(v)))))),
             new Category("P3", List.of(
-                new Feature("Jump Rings", "Jumps at the edge of rings placed with /fs ring add. /fs p3 clear removes every ring",
+                new Feature("Jump Rings", "Jumps when you step into a ring placed with /fs ring add. /fs p3 export | import | clear",
                     () -> c.jumpRings, v -> c.jumpRings = v, List.of()),
                 new Feature("Edge Rings",
                     "After you walk into a ring from /fs ring edge, jumps at the edge of the block. Works with Jump Rings off",

@@ -13,7 +13,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * P3 rings. A jump ring jumps as you walk out over its edge; a bonzo ring fires Auto Bonzo as you reach it. An edge ring
+ * P3 rings. A jump ring jumps as you step into it (once per time in); a bonzo ring fires Auto Bonzo as you reach it. An edge ring
  * is armed when you walk into it and then jumps at the edge of the block you are running on: as soon as the edge is
  * under the front of you (as far over it as Edge distance says), and in any case on the last tick you still have ground
  * under you, so it does not run off at high speed. It jumps once per time you walk in.
@@ -92,15 +92,37 @@ public final class JumpRings {
                         jumped = true;
                         r.armed = false;
                     }
-                } else if (!jumped && c.jumpRings && !screenOpen && yOk && p.onGround()) {
-                    double next = r.horizontalDistance(nextX, nextZ);
-                    if (now < r.radius && next >= r.radius) {
+                } else {
+                    // Jump rings jump as you step in. At speed one step can be longer than the ring is wide, so a step
+                    // that will pass through the ring before next tick counts as stepping in too.
+                    boolean in = yOk && (now < r.radius
+                        || segmentDistance(r, p.getX(), p.getZ(), nextX, nextZ) < r.radius);
+                    if (in && !r.inside) {
+                        r.armed = true;
+                    }
+                    r.inside = in;
+                    if (!in) {
+                        // Left without jumping (stepped in mid-air and out again): wait for the next time in.
+                        r.armed = false;
+                    }
+                    // Once per time in: stepped in mid-air, it jumps as soon as you land while still in it.
+                    if (r.armed && !jumped && c.jumpRings && !screenOpen && p.onGround()) {
                         jump(mc);
                         jumped = true;
+                        r.armed = false;
                     }
                 }
             }
         }
+    }
+
+    /** The shortest horizontal distance from the ring's centre to the step from (x1, z1) to (x2, z2). */
+    static double segmentDistance(JumpRings.Ring r, double x1, double z1, double x2, double z2) {
+        double dx = x2 - x1;
+        double dz = z2 - z1;
+        double len2 = dx * dx + dz * dz;
+        double t = len2 < 1.0E-9 ? 0.0 : Mth.clamp(((r.x - x1) * dx + (r.z - z1) * dz) / len2, 0.0, 1.0);
+        return r.horizontalDistance(x1 + dx * t, z1 + dz * t);
     }
 
     /**
@@ -254,7 +276,7 @@ public final class JumpRings {
         public float yaw;
         public float pitch;
         transient boolean inside;
-        /** Edge rings: walked into, and not jumped from yet. */
+        /** Jump and edge rings: walked into, and not jumped from yet. */
         transient boolean armed;
 
         public Ring() {
@@ -279,6 +301,12 @@ public final class JumpRings {
             JumpRings.Ring r = new JumpRings.Ring(x, y, z, radius);
             r.type = EDGE;
             return r;
+        }
+
+        /** For a ring placed where you stand: you are already in it, so it waits until you step in next time. */
+        public JumpRings.Ring placedHere() {
+            this.inside = true;
+            return this;
         }
 
         public boolean isBonzo() {
