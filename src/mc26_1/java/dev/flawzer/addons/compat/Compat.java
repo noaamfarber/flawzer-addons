@@ -58,4 +58,21 @@ public final class Compat {
     public static Vec3 cameraPos(Minecraft mc) {
         return mc.gameRenderer.getMainCamera().position();
     }
+
+    /**
+     * This frame's gizmo collection in the level renderer: gizmos made inside it (until it is closed) are drawn this
+     * frame. Use it from LevelRenderEvents.BEFORE_GIZMOS, which runs just before the frame's gizmos are finalized.
+     */
+    public static net.minecraft.gizmos.Gizmos.TemporaryCollection frameGizmos(Minecraft mc) {
+        return mc.levelRenderer.collectPerFrameGizmos();
+    }
+
+    /**
+     * Asks Minecraft for typed text while {@code on} (26.2+ only deliver typed characters to a screen that asked, as
+     * its own text boxes do); turns it off again with {@code on} false.
+     */
+    public static void textInput(Minecraft mc, net.minecraft.client.gui.components.events.GuiEventListener listener,
+                                 boolean on) {
+        // 26.1: typed text always reaches the open screen.
+    }
 }

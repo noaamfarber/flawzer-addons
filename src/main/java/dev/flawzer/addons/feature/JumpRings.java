@@ -2,6 +2,7 @@ package dev.flawzer.addons.feature;
 
 import dev.flawzer.addons.compat.Compat;
 import dev.flawzer.addons.config.FlawzerConfig;
+import dev.flawzer.addons.util.Ticks;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -13,10 +14,12 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * P3 rings. A jump ring jumps as you step into it (once per time in); a bonzo ring fires Auto Bonzo as you reach it. An edge ring
+ * P3 rings. A jump ring jumps as you step into it, and again each time you land back in it (Re-jump delay apart); a bonzo ring fires Auto Bonzo as you reach it. An edge ring
  * is armed when you walk into it and then jumps at the edge of the block you are running on: as soon as the edge is
  * under the front of you (as far over it as Edge distance says), and in any case on the last tick you still have ground
- * under you, so it does not run off at high speed. It jumps once per time you walk in.
+ * under you, so it does not run off at high speed. After it jumps you, it arms again as soon as you land back inside
+ * it, so every edge you reach while in the ring jumps you (no sooner than Re-jump delay ticks after the last jump);
+ * walking in again arms it too.
  */
 public final class JumpRings {
     public static final String JUMP = "jump";
@@ -27,15 +30,17 @@ public final class JumpRings {
     /** An armed edge ring stays armed this far past its own edge, for an edge a little beyond it. */
     private static final double EDGE_ARM_REACH = 16.0;
     /**
-     * Next tick's position is guessed from last tick's step, made a quarter longer: when you are speeding up, the next
-     * step is longer than the last, and a guess that falls short would let you run off the edge.
+     * Next tick's step is worked out the way Minecraft moves you (see {@link #nextStep}); this little extra, in blocks,
+     * covers rounding, so a step that only just keeps you on the block is never trusted.
      */
-    private static final double EDGE_LOOKAHEAD = 1.25;
+    private static final double EDGE_MARGIN = 0.005;
     /** Rings are drawn this far above where they were placed, so they sit on the ground rather than in it. */
     private static final double RING_LIFT = 0.05;
     private static final float LINE_WIDTH = 2.5f;
     /** True while the jump key is held down by us (for one tick), not by the player. */
     private static boolean pressedJump;
+    /** The jump key's press count when we pressed it: more by the time we let go means you pressed it yourself. */
+    private static int pressedJumpClicks;
 
     private JumpRings() {
     }
@@ -43,7 +48,10 @@ public final class JumpRings {
     public static void tick(Minecraft mc) {
         // Let go of a jump we pressed last tick (only if we were the ones holding it).
         if (pressedJump) {
-            mc.options.keyJump.setDown(false);
+            // Pressed space yourself meanwhile: the key is yours (down while you hold it), so leave it as it is.
+            if (mc.options.keyJump.clickCount == pressedJumpClicks) {
+                mc.options.keyJump.setDown(false);
+            }
             pressedJump = false;
         }
 
@@ -59,6 +67,14 @@ public final class JumpRings {
             boolean jumped = false;
 
             for (JumpRings.Ring r : c.rings) {
+                if (!RingSets.active(r)) {
+                    // Its set is off. Treated as just placed, so switching the set on while you stand in it does not
+                    // fire it: only stepping in afterwards does.
+                    r.placedHere();
+                    r.armed = false;
+                    r.relanding = false;
+                    continue;
+                }
                 boolean yOk = Math.abs(p.getY() - r.y) <= 1.5;
                 double now = r.horizontalDistance(p.getX(), p.getZ());
                 if (r.isBonzo()) {
@@ -77,26 +93,52 @@ public final class JumpRings {
                     r.inside = in;
                 } else if (r.isEdge()) {
                     // Walking in arms it; it stays armed until it has jumped, or you are well away from it.
-                    boolean in = yOk && now < r.radius;
+                    if (c.squareEdgeRings) {
+                        now = squareDistance(r, p.getX(), p.getZ());
+                    }
+                    // Last tick's whole step counts, not only where it ended: at 600 speed a step (about 1.1 blocks)
+                    // can carry you right over a small ring between two ticks, and then it would never arm.
+                    boolean in = yOk && (now < r.radius || (c.squareEdgeRings
+                        ? squareSegmentHits(r, p.xo, p.zo, p.getX(), p.getZ())
+                        : segmentDistance(r, p.xo, p.zo, p.getX(), p.getZ()) < r.radius));
                     if (in && !r.inside) {
                         r.armed = true;
                     }
                     r.inside = in;
+                    // After it jumped you: in the air, then landing back inside the ring arms it for the next edge.
+                    if (r.relanding) {
+                        if (!p.onGround()) {
+                            r.leftGround = true;
+                        } else if (r.leftGround) {
+                            r.relanding = false;
+                            r.leftGround = false;
+                            if (in) {
+                                r.armed = true;
+                            }
+                        }
+                    }
                     if (r.armed && (now > r.radius + EDGE_ARM_REACH || Math.abs(p.getY() - r.y) > 3.0)) {
                         r.armed = false;
                     }
                     // Edge rings are their own feature: Jump Rings can be off.
-                    if (r.armed && !jumped && c.edgeRings && !screenOpen
-                        && edgeJump(mc.level, p, c.edgeDistance)) {
+                    // Re-jump delay: after this ring jumped you, it waits that many ticks before it jumps you again.
+                    boolean rested = Ticks.now() - r.lastJumpTick >= Math.max(0, c.edgeRejumpDelay);
+                    if (r.armed && rested && !jumped && c.edgeRings && !screenOpen
+                        && edgeJump(mc.level, p, c.edgeLastTick ? -1 : c.edgeDistance)) {
                         jump(mc);
                         jumped = true;
                         r.armed = false;
+                        r.relanding = true;
+                        r.leftGround = false;
+                        r.lastJumpTick = Ticks.now();
                     }
                 } else {
                     // Jump rings jump as you step in. At speed one step can be longer than the ring is wide, so a step
                     // that will pass through the ring before next tick counts as stepping in too.
-                    boolean in = yOk && (now < r.radius
-                        || segmentDistance(r, p.getX(), p.getZ(), nextX, nextZ) < r.radius);
+                    boolean in = yOk && (c.squareJumpRings
+                        ? squareDistance(r, p.getX(), p.getZ()) < r.radius
+                            || squareSegmentHits(r, p.getX(), p.getZ(), nextX, nextZ)
+                        : now < r.radius || segmentDistance(r, p.getX(), p.getZ(), nextX, nextZ) < r.radius);
                     if (in && !r.inside) {
                         r.armed = true;
                     }
@@ -104,12 +146,28 @@ public final class JumpRings {
                     if (!in) {
                         // Left without jumping (stepped in mid-air and out again): wait for the next time in.
                         r.armed = false;
+                        r.relanding = false;
                     }
-                    // Once per time in: stepped in mid-air, it jumps as soon as you land while still in it.
-                    if (r.armed && !jumped && c.jumpRings && !screenOpen && p.onGround()) {
+                    // After it jumped you: landing back inside the ring arms it again.
+                    if (r.relanding) {
+                        if (!p.onGround()) {
+                            r.leftGround = true;
+                        } else if (r.leftGround) {
+                            r.relanding = false;
+                            r.leftGround = false;
+                            r.armed = true;
+                        }
+                    }
+                    // Stepped in mid-air, it jumps as soon as you land while still in it; and again each time you land
+                    // in it, no sooner than Re-jump delay ticks after its last jump.
+                    boolean rested = Ticks.now() - r.lastJumpTick >= Math.max(0, c.jumpRejumpDelay);
+                    if (r.armed && rested && !jumped && c.jumpRings && !screenOpen && p.onGround()) {
                         jump(mc);
                         jumped = true;
                         r.armed = false;
+                        r.relanding = true;
+                        r.leftGround = false;
+                        r.lastJumpTick = Ticks.now();
                     }
                 }
             }
@@ -117,6 +175,22 @@ public final class JumpRings {
     }
 
     /** The shortest horizontal distance from the ring's centre to the step from (x1, z1) to (x2, z2). */
+    /** For square jump rings: the larger of the x and z distance to the centre (inside while under the radius). */
+    static double squareDistance(JumpRings.Ring r, double x, double z) {
+        return Math.max(Math.abs(x - r.x), Math.abs(z - r.z));
+    }
+
+    /** Whether the step from (x1, z1) to (x2, z2) passes through a square ring (checked along it, 16 points). */
+    static boolean squareSegmentHits(JumpRings.Ring r, double x1, double z1, double x2, double z2) {
+        for (int i = 0; i <= 16; i++) {
+            double t = i / 16.0;
+            if (squareDistance(r, x1 + (x2 - x1) * t, z1 + (z2 - z1) * t) < r.radius) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static double segmentDistance(JumpRings.Ring r, double x1, double z1, double x2, double z2) {
         double dx = x2 - x1;
         double dz = z2 - z1;
@@ -126,24 +200,27 @@ public final class JumpRings {
     }
 
     /**
-     * Whether an armed edge ring jumps this tick: you are on the ground, and either the edge is under the front of you
-     * ({@link #edgeAhead}, with Edge distance), or by the next tick there would be nothing under your hitbox at the speed
-     * you are going. The second is what keeps it from running off fast: at 600 speed you cover more than a block a
-     * tick, so the edge can pass under you between two ticks. It asks Minecraft's own collision check whether the
-     * ground is there.
+     * Whether an armed edge ring jumps this tick: you are on the ground, and this tick's step would leave nothing under
+     * your hitbox, so this is the last tick you can still jump from the block: the longest jump there is, at any speed
+     * (at 600 speed you cover more than a block a tick, so the edge passes under you between two ticks). With an
+     * {@code inset} of 0 or more (Jump at the last tick off), it also jumps as soon as the edge is under the front of
+     * you ({@link #edgeAhead}, with Edge distance), which can be a tick or two earlier at low speed. It asks Minecraft's
+     * own collision check whether the ground is there.
      */
     static boolean edgeJump(ClientLevel level, LocalPlayer p, double inset) {
         if (!p.onGround()) {
             return false;
         }
-        if (edgeAhead(level, p, inset)) {
+        if (inset >= 0 && edgeAhead(level, p, inset)) {
             return true;
         }
-        double dx = (p.getX() - p.xo) * EDGE_LOOKAHEAD;
-        double dz = (p.getZ() - p.zo) * EDGE_LOOKAHEAD;
-        if (dx * dx + dz * dz < 1.0E-6) {
+        Vec3 step = nextStep(level, p);
+        double len = Math.sqrt(step.x * step.x + step.z * step.z);
+        if (len < 1.0E-3) {
             return false;
         }
+        double dx = step.x * (len + EDGE_MARGIN) / len;
+        double dz = step.z * (len + EDGE_MARGIN) / len;
         AABB next = p.getBoundingBox().move(dx, 0.0, dz);
         if (!level.isLoaded(BlockPos.containing(next.getCenter()))) {
             return false;
@@ -151,6 +228,34 @@ public final class JumpRings {
         // A thin slab just under next tick's feet: if no block reaches into it, there is no ground there.
         AABB under = new AABB(next.minX, next.minY - 0.1, next.minZ, next.maxX, next.minY - 1.0E-4, next.maxZ);
         return level.noBlockCollision(p, under);
+    }
+
+    /**
+     * This tick's horizontal step on the ground, the way Minecraft works it out (LivingEntity.travel): the velocity left
+     * over from last tick, plus your input (last tick's, still held) times your speed, scaled for the block's friction.
+     * Read from the player only; nothing is sent.
+     */
+    static Vec3 nextStep(ClientLevel level, LocalPlayer p) {
+        Vec3 v = p.getDeltaMovement();
+        float friction = level.getBlockState(p.getBlockPosBelowThatAffectsMyMovement()).getBlock().getFriction();
+        float speed = p.getSpeed() * (0.21600002f / (friction * friction * friction));
+        double ix = p.xxa;
+        double iz = p.zza;
+        double len2 = ix * ix + iz * iz;
+        if (len2 < 1.0E-7) {
+            return new Vec3(v.x, 0, v.z);
+        }
+        if (len2 > 1.0) {
+            double len = Math.sqrt(len2);
+            ix /= len;
+            iz /= len;
+        }
+        ix *= speed;
+        iz *= speed;
+        double yaw = Math.toRadians(p.getYRot());
+        double sin = Math.sin(yaw);
+        double cos = Math.cos(yaw);
+        return new Vec3(v.x + ix * cos - iz * sin, 0, v.z + iz * cos + ix * sin);
     }
 
     /**
@@ -200,6 +305,7 @@ public final class JumpRings {
         if (!mc.options.keyJump.isDown()) {
             mc.options.keyJump.setDown(true);
             pressedJump = true;
+            pressedJumpClicks = mc.options.keyJump.clickCount;
         }
     }
 
@@ -214,8 +320,23 @@ public final class JumpRings {
             return;
         }
         for (JumpRings.Ring r : c.rings) {
+            if (!RingSets.visible(r)) {
+                continue;
+            }
             int argb = 0xFF000000 | (r.isBonzo() ? c.bonzoRingColor : r.isEdge() ? c.edgeRingColor : c.jumpRingColor);
             double y = r.y + RING_LIFT;
+            if (r.isEdge() ? c.squareEdgeRings : !r.isBonzo() && c.squareJumpRings) {
+                // A square: the radius is half the side.
+                Vec3 a = new Vec3(r.x - r.radius, y, r.z - r.radius);
+                Vec3 b = new Vec3(r.x + r.radius, y, r.z - r.radius);
+                Vec3 d = new Vec3(r.x + r.radius, y, r.z + r.radius);
+                Vec3 e = new Vec3(r.x - r.radius, y, r.z + r.radius);
+                line(a, b, argb);
+                line(b, d, argb);
+                line(d, e, argb);
+                line(e, a, argb);
+                continue;
+            }
             int points = Mth.clamp((int) (r.radius * 12.0), 24, 96);
             Vec3 previous = null;
             for (int i = 0; i <= points; i++) {
@@ -257,6 +378,9 @@ public final class JumpRings {
 
         for (int i = 0; i < rings.size(); i++) {
             JumpRings.Ring r = rings.get(i);
+            if (!RingSets.active(r)) {
+                continue;
+            }
             double d = p.distanceToSqr(r.x, r.y, r.z);
             if (d < bestDist) {
                 bestDist = d;
@@ -273,11 +397,18 @@ public final class JumpRings {
         public double z;
         public double radius;
         public String type = "jump";
+        /** The ring set it belongs to (see {@link RingSets}). */
+        public String set = RingSets.MAIN;
         public float yaw;
         public float pitch;
         transient boolean inside;
         /** Jump and edge rings: walked into, and not jumped from yet. */
         transient boolean armed;
+        /** Jump and edge rings: jumped you, and waiting for you to land (back inside: armed again). */
+        transient boolean relanding;
+        transient boolean leftGround;
+        /** Jump and edge rings: the tick ({@link Ticks}) this ring last jumped you. */
+        transient long lastJumpTick = Long.MIN_VALUE / 2;
 
         public Ring() {
         }

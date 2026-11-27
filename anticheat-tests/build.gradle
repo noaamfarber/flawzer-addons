@@ -226,7 +226,7 @@ dependencies {
 //
 // The kit runs Minecraft 26.1.2, so it loads the mod's 26.1.2 build (versions/26.1). That jar comes
 // from the parent project: build it there first with  ./gradlew :26.1:build  (from the repo root).
-def flawzerJar = file("${rootDir}/../versions/26.1/build/libs/fsm-${flawzer_version}+mc26.1.2.jar")
+def flawzerJar = file("${rootDir}/../versions/26.3/build/libs/fsm-${flawzer_version}+mc26.3.jar")
 
 dependencies {
 	gametestImplementation files(flawzerJar)
@@ -235,7 +235,7 @@ dependencies {
 tasks.matching { it.name in ["compileGametestJava", "runClientGameTest"] }.configureEach {
 	doFirst {
 		if (!flawzerJar.exists()) {
-			throw new GradleException("Flawzer jar not found at ${flawzerJar}. Run ./gradlew :26.1:build in the repo root first.")
+			throw new GradleException("Flawzer jar not found at ${flawzerJar}. Run ./gradlew :26.3:build in the repo root first.")
 		}
 	}
 }

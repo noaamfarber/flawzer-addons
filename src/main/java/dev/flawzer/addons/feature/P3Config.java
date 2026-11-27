@@ -121,6 +121,7 @@ public final class P3Config {
         }
         c.rings.clear();
         c.rings.addAll(rings);
+        RingSets.sync();
         FlawzerConfig.save();
 
         int bonzo = (int) rings.stream().filter(JumpRings.Ring::isBonzo).count();
@@ -128,7 +129,7 @@ public final class P3Config {
         return new Result(rings.size() - bonzo - edge, edge, bonzo, values.size());
     }
 
-    private static JumpRings.Ring ring(JsonElement e, int index) {
+    static JumpRings.Ring ring(JsonElement e, int index) {
         String where = "ring #" + index;
         if (!e.isJsonObject()) {
             throw new IllegalArgumentException(where + " is not an object");
@@ -144,6 +145,13 @@ public final class P3Config {
             throw new IllegalArgumentException(where + " has an unknown type \"" + type + "\"");
         }
         r.type = type;
+        if (o.has("set")) {
+            String set = o.get("set").isJsonPrimitive() ? o.get("set").getAsString() : "";
+            if (!RingSets.validName(set)) {
+                throw new IllegalArgumentException(where + " has a bad set name \"" + set + "\"");
+            }
+            r.set = set;
+        }
         if (r.isBonzo()) {
             r.yaw = (float) (o.has("yaw") ? number(o, "yaw", where) : 0.0);
             r.pitch = (float) (o.has("pitch") ? number(o, "pitch", where) : 0.0);

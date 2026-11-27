@@ -88,15 +88,22 @@ public final class DungeonBreaker {
         public int y;
         public int z;
         public int color;
+        /** Added with "/fs blocks add [color] on" (or set in /fs blocks edit): the Dungeon Breaker auto swap swaps for this block. */
+        public boolean swap;
+        /** Off: kept in the list, but not highlighted, mined or swapped for (set in /fs blocks edit). */
+        public boolean enabled = true;
+        /** Drawn through walls (set in /fs blocks edit); the menu's Through walls does it for every block. */
+        public boolean throughWalls;
 
         public Block() {
         }
 
-        Block(BlockPos pos, int color) {
+        Block(BlockPos pos, int color, boolean swap) {
             this.x = pos.getX();
             this.y = pos.getY();
             this.z = pos.getZ();
             this.color = color;
+            this.swap = swap;
         }
 
         boolean at(BlockPos pos) {
@@ -115,6 +122,10 @@ public final class DungeonBreaker {
      */
     public static void tick(Minecraft mc) {
         boolean want = shouldHold(mc);
+        if (holding) {
+            // Holding left click for you: what it mines this tick is FSM's.
+            dev.flawzer.addons.util.FsmActions.mark();
+        }
         if (want && !holding && !mc.options.keyAttack.isDown()) {
             mc.options.keyAttack.setDown(true);
             holding = true;
@@ -133,8 +144,22 @@ public final class DungeonBreaker {
         if (!ITEM_ID.equals(itemId(mc.player.getMainHandItem()))) {
             return false;
         }
-        return mc.hitResult instanceof BlockHitResult hr && hr.getType() == HitResult.Type.BLOCK
-            && find(hr.getBlockPos()) != null;
+        // After an auto swap, mining waits Swap delay ticks (never the swap's own tick).
+        return dev.flawzer.addons.feature.DungeonBreakerSwap.mayMine() && lookingAtActive(mc.player) != null;
+    }
+
+    /**
+     * The switched-on highlighted block your look ray hits within Range (or your own reach, if that is further), or
+     * null. Left click is held from there on: it does nothing until the block is in reach (no swing, nothing sent), and
+     * then mines it at once. The ray is Minecraft's own (Entity.pick, blocks only); it reads the world and sends nothing.
+     */
+    public static Block lookingAtActive(net.minecraft.client.player.LocalPlayer p) {
+        // Range is an Auto swap option (shown only with it on): with Auto swap off, your own reach.
+        double range = FlawzerConfig.INSTANCE.dungeonBreakerAutoSwap
+            ? Math.max(p.blockInteractionRange(), Math.max(1.0, Math.min(30.0, FlawzerConfig.INSTANCE.dungeonBreakerSwapRange)))
+            : p.blockInteractionRange();
+        HitResult hit = p.pick(range, 1.0f, false);
+        return hit instanceof BlockHitResult hr && hr.getType() == HitResult.Type.BLOCK ? active(hr.getBlockPos()) : null;
     }
 
     /** The SkyBlock item ID Hypixel stores in an item's custom data, or "" if it has none. */
@@ -151,11 +176,18 @@ public final class DungeonBreaker {
             return;
         }
         for (Block b : c.dungeonBreakerBlocks) {
-            if (mc.player.distanceToSqr(b.x + 0.5, b.y + 0.5, b.z + 0.5) <= DRAW_DISTANCE * DRAW_DISTANCE) {
+            if (b.enabled && mc.player.distanceToSqr(b.x + 0.5, b.y + 0.5, b.z + 0.5) <= DRAW_DISTANCE * DRAW_DISTANCE) {
                 // A hair bigger than the block, so the box does not flicker against its faces.
-                WorldBoxes.draw(new AABB(new BlockPos(b.x, b.y, b.z)).inflate(0.005), 0xFF000000 | b.color);
+                WorldBoxes.draw(new AABB(new BlockPos(b.x, b.y, b.z)).inflate(0.005), 0xFF000000 | b.color,
+                    c.dungeonBreakerThroughWalls || b.throughWalls);
             }
         }
+    }
+
+    /** The highlighted block at {@code pos} if it is switched on, or null. */
+    public static Block active(BlockPos pos) {
+        Block b = find(pos);
+        return b != null && b.enabled ? b : null;
     }
 
     static Block find(BlockPos pos) {
@@ -169,15 +201,17 @@ public final class DungeonBreaker {
 
     // ----------------------------------------------------------------------------------------------- commands
 
-    /** {@code blocks ...}, attached under /fs and /flawzer. */
+    /** {@code blocks ...}, attached under /fs. */
     public static LiteralArgumentBuilder<FabricClientCommandSource> blocksCommand() {
         return Compat.literal("blocks")
             .executes(ctx -> help(ctx.getSource()))
             .then(Compat.literal("add")
                 .executes(ctx -> add(ctx.getSource(), null))
-                .then(Compat.argument("color", StringArgumentType.greedyString())
-                    .suggests((ctx, builder) -> suggestColors(builder))
-                    .executes(ctx -> add(ctx.getSource(), StringArgumentType.getString(ctx, "color")))))
+                // [color] [on|off]: the colour, then whether the auto swap swaps to the Dungeonbreaker for it.
+                .then(Compat.argument("args", StringArgumentType.greedyString())
+                    .suggests((ctx, builder) -> suggestAdd(builder))
+                    .executes(ctx -> add(ctx.getSource(), StringArgumentType.getString(ctx, "args")))))
+            .then(Compat.literal("edit").executes(ctx -> edit(ctx.getSource())))
             .then(Compat.literal("remove").executes(ctx -> remove(ctx.getSource())))
             .then(Compat.literal("color")
                 .then(Compat.argument("color", StringArgumentType.greedyString())
@@ -194,18 +228,37 @@ public final class DungeonBreaker {
 
     private static int help(FabricClientCommandSource src) {
         msg(src, "Dungeon Breaker blocks (" + FlawzerConfig.INSTANCE.dungeonBreakerBlocks.size() + "):");
-        msg(src, " /fs blocks add [color] §7- highlight the block you look at");
+        msg(src, " /fs blocks add [color] [on|off] §7- highlight the block you look at; on/off: its auto swap");
+        msg(src, " /fs blocks edit §7- a small menu for one of your blocks you look at: on/off, auto swap, colour");
         msg(src, " /fs blocks remove §7- unhighlight the block you look at");
         msg(src, " /fs blocks color <color> §7- recolour the block you look at");
-        msg(src, " /fs blocks list | clear | export | import [json]");
+        msg(src, " /fs blocks clear §7- remove your blocks within 10 blocks of you");
+        msg(src, " /fs blocks list | export | import [json]");
         msg(src, " §7Colours: #RRGGBB, RRGGBB or a name like cyan, light blue, red, gold");
         return 1;
     }
 
-    private static int add(FabricClientCommandSource src, String colorArg) {
+    /**
+     * {@code /fs blocks add [color] [on|off]}: the last word, when it is on or off, is the auto swap for this block;
+     * the rest is the colour. Without on/off a new block has no auto swap and an existing one keeps its own.
+     */
+    private static int add(FabricClientCommandSource src, String args) {
         BlockPos pos = targeted(src);
         if (pos == null) {
             return 0;
+        }
+        String colorArg = args == null ? null : args.trim();
+        Boolean swap = null;
+        if (colorArg != null) {
+            int sp = colorArg.lastIndexOf(' ');
+            String last = (sp < 0 ? colorArg : colorArg.substring(sp + 1)).toLowerCase(Locale.ROOT);
+            if (last.equals("on") || last.equals("off")) {
+                swap = last.equals("on");
+                colorArg = sp < 0 ? null : colorArg.substring(0, sp).trim();
+            }
+            if (colorArg != null && colorArg.isEmpty()) {
+                colorArg = null;
+            }
         }
         int color = DEFAULT_COLOR;
         if (colorArg != null) {
@@ -218,10 +271,16 @@ public final class DungeonBreaker {
         Block existing = find(pos);
         if (existing != null) {
             existing.color = color;
-            msg(src, "Already highlighted, colour set to " + hex(color) + " at " + pos.toShortString());
+            if (swap != null) {
+                existing.swap = swap;
+            }
+            existing.enabled = true;
+            msg(src, "Already highlighted, colour set to " + hex(color) + ", auto swap " + (existing.swap ? "on" : "off")
+                + " at " + pos.toShortString());
         } else {
-            FlawzerConfig.INSTANCE.dungeonBreakerBlocks.add(new Block(pos, color));
-            msg(src, "Highlighted " + pos.toShortString() + " in " + hex(color));
+            boolean on = swap != null && swap;
+            FlawzerConfig.INSTANCE.dungeonBreakerBlocks.add(new Block(pos, color, on));
+            msg(src, "Highlighted " + pos.toShortString() + " in " + hex(color) + ", auto swap " + (on ? "on" : "off"));
         }
         FlawzerConfig.save();
         return 1;
@@ -268,16 +327,53 @@ public final class DungeonBreaker {
         msg(src, blocks.size() + " highlighted block(s):");
         for (Block b : blocks) {
             src.sendFeedback(Component.literal(String.format(Locale.ROOT, " %d %d %d  ", b.x, b.y, b.z))
-                .append(Component.literal("■ " + hex(b.color)).withColor(b.color)));
+                .append(Component.literal("■ " + hex(b.color)).withColor(b.color))
+                .append(Component.literal((b.swap ? "  swap" : "") + (b.throughWalls ? "  walls" : "")
+                    + (b.enabled ? "" : "  §7off"))));
         }
         return 1;
     }
 
+    /** How far {@code /fs blocks edit} looks for one of your blocks. */
+    private static final double EDIT_REACH = 30.0;
+
+    /**
+     * {@code /fs blocks edit}: the small menu for the block you look at, up to 30 blocks away, only if it is one you
+     * added (switched off ones too). Any other block: nothing opens.
+     */
+    private static int edit(FabricClientCommandSource src) {
+        Minecraft mc = Minecraft.getInstance();
+        HitResult hit = mc.player == null ? null : mc.player.pick(EDIT_REACH, 1.0f, false);
+        if (!(hit instanceof BlockHitResult hr) || hr.getType() != HitResult.Type.BLOCK) {
+            msg(src, "§cLook at one of your blocks first");
+            return 0;
+        }
+        BlockPos pos = hr.getBlockPos().immutable();
+        Block b = find(pos);
+        if (b == null) {
+            msg(src, "§c" + pos.toShortString() + " is not one of your blocks; add it with /fs blocks add [color] [on|off]");
+            return 0;
+        }
+        dev.flawzer.addons.FlawzerAddons.openScreen(dev.flawzer.addons.gui.FlawzerGui.blockEditor(b));
+        return 1;
+    }
+
+    /** How far around you {@code /fs blocks clear} removes blocks (blocks, from your feet to a block's centre). */
+    static final double CLEAR_RADIUS = 10.0;
+
+    /** {@code /fs blocks clear}: removes your blocks within 10 blocks of you; the rest stay. */
     private static int clear(FabricClientCommandSource src) {
-        int n = FlawzerConfig.INSTANCE.dungeonBreakerBlocks.size();
-        FlawzerConfig.INSTANCE.dungeonBreakerBlocks.clear();
+        net.minecraft.client.player.LocalPlayer p = Minecraft.getInstance().player;
+        if (p == null) {
+            return 0;
+        }
+        List<Block> blocks = FlawzerConfig.INSTANCE.dungeonBreakerBlocks;
+        int before = blocks.size();
+        blocks.removeIf(b -> p.position().distanceToSqr(b.x + 0.5, b.y + 0.5, b.z + 0.5) <= CLEAR_RADIUS * CLEAR_RADIUS);
+        int removed = before - blocks.size();
         FlawzerConfig.save();
-        msg(src, "Removed all " + n + " highlighted block(s)");
+        msg(src, "Removed " + removed + " highlighted block(s) within " + (int) CLEAR_RADIUS + " blocks of you; "
+            + blocks.size() + " left");
         return 1;
     }
 
@@ -304,12 +400,21 @@ public final class DungeonBreaker {
                 if (color == null) {
                     throw new IllegalArgumentException("bad colour \"" + o.get("color").getAsString() + "\"");
                 }
+                boolean swap = o.has("swap") && o.get("swap").getAsBoolean();
+                boolean enabled = !o.has("enabled") || o.get("enabled").getAsBoolean();
+                boolean throughWalls = o.has("throughWalls") && o.get("throughWalls").getAsBoolean();
                 Block existing = find(pos);
                 if (existing != null) {
                     existing.color = color;
+                    existing.swap = swap;
+                    existing.enabled = enabled;
+                    existing.throughWalls = throughWalls;
                     updated++;
                 } else {
-                    blocks.add(new Block(pos, color));
+                    Block nb = new Block(pos, color, swap);
+                    nb.enabled = enabled;
+                    nb.throughWalls = throughWalls;
+                    blocks.add(nb);
                     added++;
                 }
             }
@@ -341,6 +446,15 @@ public final class DungeonBreaker {
             o.addProperty("y", b.y);
             o.addProperty("z", b.z);
             o.addProperty("color", hex(b.color));
+            if (b.swap) {
+                o.addProperty("swap", true);
+            }
+            if (!b.enabled) {
+                o.addProperty("enabled", false);
+            }
+            if (b.throughWalls) {
+                o.addProperty("throughWalls", true);
+            }
             array.add(o);
         }
         return array.toString();
@@ -352,6 +466,20 @@ public final class DungeonBreaker {
     }
 
     /** Suggests colour names for a colour argument. */
+    /** {@code add}: colour names (and on/off) first; after a colour, on or off for its auto swap. */
+    private static CompletableFuture<Suggestions> suggestAdd(SuggestionsBuilder builder) {
+        String rem = builder.getRemaining();
+        int sp = rem.lastIndexOf(' ');
+        if (sp >= 0) {
+            String head = rem.substring(0, sp + 1);
+            return SharedSuggestionProvider.suggest(List.of(head + "on", head + "off"), builder);
+        }
+        List<String> all = new java.util.ArrayList<>(COLORS.keySet());
+        all.add("on");
+        all.add("off");
+        return SharedSuggestionProvider.suggest(all, builder);
+    }
+
     private static CompletableFuture<Suggestions> suggestColors(SuggestionsBuilder builder) {
         return SharedSuggestionProvider.suggest(COLORS.keySet(), builder);
     }

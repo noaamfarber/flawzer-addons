@@ -12,6 +12,7 @@
     "client": ["dev.flawzer.addons.FlawzerAddons"]
   },
   "accessWidener": "flawzer.accesswidener",
+  "mixins": ["flawzer.mixins.json"],
   "depends": {
     "fabricloader": ">=0.17.0",
     "minecraft": "${minecraft_range}",

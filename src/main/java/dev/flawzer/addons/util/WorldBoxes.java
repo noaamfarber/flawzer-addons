@@ -20,7 +20,15 @@ public final class WorldBoxes {
      * {@code renderBoxBounds(aabb, color, depthTest = true)}.
      */
     public static void draw(AABB box, int argb) {
+        draw(box, argb, false);
+    }
+
+    /** As {@link #draw(AABB, int)}; with {@code throughWalls}, drawn on top of everything, seen through blocks. */
+    public static void draw(AABB box, int argb, boolean throughWalls) {
         int fill = (argb & 0x00FFFFFF) | 0x80000000;
-        Gizmos.cuboid(box, GizmoStyle.strokeAndFill(argb, 2.5f, fill));
+        var props = Gizmos.cuboid(box, GizmoStyle.strokeAndFill(argb, 2.5f, fill));
+        if (throughWalls) {
+            props.setAlwaysOnTop();
+        }
     }
 }

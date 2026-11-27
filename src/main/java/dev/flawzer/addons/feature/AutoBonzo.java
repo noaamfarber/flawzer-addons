@@ -19,7 +19,7 @@ import net.minecraft.world.item.ItemStack;
  *
  * <p>No 0-tick swaps: the swap to the staff, the use and the swap back are each in a different tick. The staff is
  * used at the earliest the tick after the swap went out, and the old slot comes back at the earliest the tick after
- * the use, whatever the turn time. ({@link Ticks} counts the ticks; a tick's held-slot packet goes out in that same
+ * the use (Swap back delay ticks after it), whatever the turn time. ({@link Ticks} counts the ticks; a tick's held-slot packet goes out in that same
  * tick, before its movement.) It does not start while Superboom is swapping, and Superboom waits for it.
  *
  * <p>The turn is spread over {@link FlawzerConfig#bonzoTurnTicks} ticks each way, eased in and out, instead of a
@@ -52,6 +52,8 @@ public final class AutoBonzo {
     private static long useTick;
     /** Whether the old slot is back after this shot. */
     private static boolean restored = true;
+    /** The hotbar slot the staff was swapped to. */
+    private static int staffSlot = -1;
 
     private AutoBonzo() {
     }
@@ -84,6 +86,7 @@ public final class AutoBonzo {
                 // Aimed, and not the tick the staff was swapped to: fire with the aim this tick's packet carries,
                 // then turn home. The slot goes back next tick (RETURN), not in this one.
                 if (turn(p) && Ticks.now() > swapTick) {
+                    dev.flawzer.addons.util.FsmActions.mark();
                     mc.gameMode.useItem(p, InteractionHand.MAIN_HAND);
                     useTick = Ticks.now();
                     startTurn(p, savedYaw, savedPitch);
@@ -91,7 +94,13 @@ public final class AutoBonzo {
                 }
             }
             case RETURN -> {
-                if (!restored && Ticks.now() > useTick) {
+                if (!restored && p.getInventory().getSelectedSlot() != staffSlot) {
+                    // You changed slot yourself while it waited: yours now, nothing to swap back.
+                    restored = true;
+                }
+                // Swap back delay ticks after the use, and never in the use's own tick.
+                if (!restored && Ticks.now() >= useTick + Math.max(1, FlawzerConfig.INSTANCE.bonzoSwapBackDelay)) {
+                    dev.flawzer.addons.util.FsmActions.mark();
                     p.getInventory().setSelectedSlot(savedSlot);
                     restored = true;
                 }
@@ -184,7 +193,9 @@ public final class AutoBonzo {
             Compat.actionBar(p, Component.literal("§c[FS] No Bonzo's Staff in your hotbar"));
             return false;
         }
+        dev.flawzer.addons.util.FsmActions.mark();
         p.getInventory().setSelectedSlot(slot);
+        staffSlot = slot;
         swapTick = Ticks.now();
         // Swap back off: there is nothing to restore, the hand stays on the staff.
         restored = !FlawzerConfig.INSTANCE.bonzoSwapBack;

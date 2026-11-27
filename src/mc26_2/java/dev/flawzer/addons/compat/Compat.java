@@ -38,7 +38,34 @@ public final class Compat {
 
     public static void registerHud(Identifier id, HudText hud) {
         HudElementRegistry.attachElementAfter(VanillaHudElements.CHAT, id, (g, tickCounter) ->
-            hud.draw((s, x, y, color) -> g.text(Minecraft.getInstance().font, s, x, y, color, true)));
+            hud.draw(sink(g)));
+    }
+
+    /** Text and item drawing on {@code g}, for HUD elements and the HUD editor. */
+    public static HudText.Sink sink(net.minecraft.client.gui.GuiGraphicsExtractor g) {
+        return new HudText.Sink() {
+            @Override
+            public void text(String s, int x, int y, int color) {
+                g.text(Minecraft.getInstance().font, s, x, y, color, true);
+            }
+
+            @Override
+            public void item(net.minecraft.world.item.ItemStack stack, int x, int y) {
+                g.item(stack, x, y);
+            }
+
+            @Override
+            public void push(float x, float y, float scale) {
+                g.pose().pushMatrix();
+                g.pose().translate(x, y);
+                g.pose().scale(scale, scale);
+            }
+
+            @Override
+            public void pop() {
+                g.pose().popMatrix();
+            }
+        };
     }
 
     public static Screen screen(Minecraft mc) {
@@ -57,5 +84,22 @@ public final class Compat {
     /** Where the camera is this frame (first person: the eyes). */
     public static Vec3 cameraPos(Minecraft mc) {
         return mc.gameRenderer.mainCamera().position();
+    }
+
+    /**
+     * This frame's gizmo collection in the level renderer: gizmos made inside it (until it is closed) are drawn this
+     * frame. Use it from LevelRenderEvents.BEFORE_GIZMOS, which runs just before the frame's gizmos are finalized.
+     */
+    public static net.minecraft.gizmos.Gizmos.TemporaryCollection frameGizmos(Minecraft mc) {
+        return mc.levelRenderer.collectPerFrameRenderThreadGizmos();
+    }
+
+    /**
+     * Asks Minecraft for typed text while {@code on} (26.2+ only deliver typed characters to a screen that asked, as
+     * its own text boxes do); turns it off again with {@code on} false.
+     */
+    public static void textInput(Minecraft mc, net.minecraft.client.gui.components.events.GuiEventListener listener,
+                                 boolean on) {
+        mc.onTextInputFocusChange(listener, on);
     }
 }

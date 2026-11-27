@@ -190,13 +190,36 @@ public final class Scenario {
      * server said exactly what was wrong the moment it happened — and put it on a screen nobody reads.
      */
     private void connect() {
-        Disconnects.clear();
-        ctx.runOnClient(mc -> {
-            ServerData data = new ServerData("testkit", TestServer.address(), ServerData.Type.OTHER);
-            ConnectScreen.startConnecting(new TitleScreen(), mc,
-                    ServerAddress.parseString(TestServer.address()), data, false, null);
-        });
-        ctx.waitFor(mc -> (mc.player != null && mc.level != null) || Disconnects.last() != null, 1200);
+        // On 26.3 a join right after the previous scenario's server went down can fail at the handshake with a bare
+        // "Disconnected", before the server logs anything. That is the client, not the module: try again (3 times).
+        for (int attempt = 1; ; attempt++) {
+            Disconnects.clear();
+            ctx.runOnClient(mc -> {
+                ServerData data = new ServerData("testkit", TestServer.address(), ServerData.Type.OTHER);
+                ConnectScreen.startConnecting(new TitleScreen(), mc,
+                        ServerAddress.parseString(TestServer.address()), data, false, null);
+            });
+            try {
+                ctx.waitFor(mc -> (mc.player != null && mc.level != null) || Disconnects.last() != null
+                        || mc.gui.screen() instanceof net.minecraft.client.gui.screens.DisconnectedScreen, 1200);
+            } catch (AssertionError timedOut) {
+                // Say where the client got stuck: the screen it is on, and its text.
+                throw new AssertionError("[" + name + "] never joined the test server; the client is on: "
+                        + screenNow(), timedOut);
+            }
+            boolean failedEarly = ctx.computeOnClient(mc -> mc.player == null
+                    && mc.gui.screen() instanceof net.minecraft.client.gui.screens.DisconnectedScreen);
+            if (!failedEarly) {
+                break;
+            }
+            String screen = screenNow();
+            System.out.println("[" + name + "] join attempt " + attempt + " failed: " + screen);
+            if (attempt >= 3) {
+                throw new AssertionError("[" + name + "] could not join the test server in 3 attempts: " + screen);
+            }
+            ctx.setScreen(TitleScreen::new);
+            ctx.waitTicks(40);
+        }
         String refused = Disconnects.last();
         if (refused != null) {
             throw new AssertionError("[" + name + "] the test server refused the connection: \"" + refused
@@ -210,6 +233,15 @@ public final class Scenario {
         ctx.waitTicks(40);
         System.out.println("[" + name + "] connected as "
                 + ctx.computeOnClient(mc -> mc.player.getGameProfile().name()));
+    }
+
+    /** The client's screen right now, with its text: where a join got stuck. */
+    private String screenNow() {
+        return ctx.computeOnClient(mc -> {
+            var screen = mc.gui.screen();
+            return screen == null ? "no screen" : screen.getClass().getSimpleName() + " \"" + screen.getTitle().getString()
+                    + "\" / " + screen.getNarrationMessage().getString();
+        });
     }
 
     private void disconnect() {

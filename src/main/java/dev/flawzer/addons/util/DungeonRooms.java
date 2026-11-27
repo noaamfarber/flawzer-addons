@@ -20,6 +20,8 @@ public final class DungeonRooms {
     private static final int MIN_Y = 12;
     private static final int MAX_Y = 140;
     private static ClientLevel cachedLevel;
+    /** False when the last {@link #roomCells} could not tell whether a neighbour joins (its chunk not loaded yet). */
+    private static boolean lastComplete = true;
     private static final Map<Integer, Boolean> joined = new HashMap<>();
 
     private DungeonRooms() {
@@ -40,12 +42,18 @@ public final class DungeonRooms {
         return cx * GRID + cz;
     }
 
+    /** Whether the last {@link #roomCells} knew the whole room (every border it checked was loaded). */
+    public static boolean lastComplete() {
+        return lastComplete;
+    }
+
     /** Every cell of the room that contains cell (cx, cz). */
     public static Set<Integer> roomCells(ClientLevel level, int cx, int cz) {
         if (level != cachedLevel) {
             cachedLevel = level;
             joined.clear();
         }
+        lastComplete = true;
         Set<Integer> cells = new HashSet<>();
         ArrayDeque<int[]> queue = new ArrayDeque<>();
         cells.add(key(cx, cz));
@@ -86,6 +94,8 @@ public final class DungeonRooms {
             int x = horizontal ? edgeX : centerX + offset;
             int z = horizontal ? centerZ + offset : edgeZ;
             if (!level.hasChunk(x >> 4, z >> 4)) {
+                // Not loaded yet: unknown, so the room may be bigger than it looks.
+                lastComplete = false;
                 return false;
             }
             if (!isColumnAir(level, x, z)) {

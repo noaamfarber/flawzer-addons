@@ -15,6 +15,7 @@ public final class ClickUtils {
      * the crosshair is on. Call it from START_CLIENT_TICK.
      */
     public static void clickUse(Minecraft mc) {
+        FsmActions.mark();
         mc.options.keyUse.clickCount++;
     }
 
@@ -23,6 +24,7 @@ public final class ClickUtils {
      * crosshair is on. Call it from START_CLIENT_TICK.
      */
     public static void clickAttack(Minecraft mc) {
+        FsmActions.mark();
         mc.options.keyAttack.clickCount++;
     }
 

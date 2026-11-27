@@ -39,6 +39,7 @@ public class FlawzerLiveTests implements FabricClientGameTest {
     static final String MENUS = "97-flawzer-live-menus";
     static final String LONGJUMP_MAP = "96-flawzer-live-longjump-map";
     static final String RINGS = "95-flawzer-live-rings";
+    static final String RECORD = "94-flawzer-live-record";
     /** The anticheats the ring test runs under, one at a time, by their names in the server's selector. */
     static final List<String> ANTICHEATS = System.getProperty("testkit.live.acs", "").isBlank()
             ? List.of("Grim", "Vulcan", "Intave", "Matrix", "NCP", "Spartan", "Themis", "FairPlay")
@@ -64,6 +65,9 @@ public class FlawzerLiveTests implements FabricClientGameTest {
         }
         if (!Scenario.skip(RINGS)) {
             live(ctx, RINGS, () -> rings(ctx));
+        }
+        if (!Scenario.skip(RECORD)) {
+            live(ctx, RECORD, () -> record(ctx));
         }
     }
 
@@ -132,10 +136,10 @@ public class FlawzerLiveTests implements FabricClientGameTest {
             log("/" + command + " screen: " + ctx.computeOnClient(FlawzerLiveTests::describeScreen));
             log("screenshot " + ctx.takeScreenshot("live-menus-" + command));
             ctx.runOnClient(mc -> {
-                if (mc.screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>) {
+                if (mc.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?>) {
                     mc.player.closeContainer();
-                } else if (mc.screen != null) {
-                    mc.setScreen(null);
+                } else if (mc.gui.screen() != null) {
+                    mc.gui.setScreen(null);
                 }
             });
             ctx.waitTicks(20);
@@ -191,7 +195,7 @@ public class FlawzerLiveTests implements FabricClientGameTest {
             for (net.minecraft.core.BlockPos pos : net.minecraft.core.BlockPos.betweenClosed(feet.offset(-30, -6, -30), feet.offset(30, 6, 30))) {
                 if (mc.level.getBlockEntity(pos) instanceof net.minecraft.world.level.block.entity.SignBlockEntity sign) {
                     StringBuilder text = new StringBuilder();
-                    for (var line : sign.getFrontText().getMessages(false)) {
+                    for (var line : sign.getText(net.minecraft.world.level.block.entity.SignTextSlot.FRONT).getMessages(false)) {
                         String t = ChatFormatting.stripFormatting(line.getString()).trim();
                         if (!t.isEmpty()) {
                             text.append(text.isEmpty() ? "" : " / ").append(t);
@@ -236,25 +240,233 @@ public class FlawzerLiveTests implements FabricClientGameTest {
                 ctx.runOnClient(mc -> mc.player.connection.sendCommand("anticheat " + ac));
                 ctx.waitTicks(40);
             }
+            // Picking an anticheat relogs you through the proxy: wait until you are back in a world, then settle.
+            ctx.waitFor(mc -> mc.level != null && mc.player != null, 1200);
+            ctx.waitTicks(40);
             String shown = sidebarAnticheat(ctx);
             log("== " + ac + ": /anticheat answered " + String.join(" / ", chat) + "; sidebar says " + shown);
             if (!shown.toLowerCase(Locale.ROOT).contains(ac.toLowerCase(Locale.ROOT))) {
                 summary.append("\n    ").append(ac).append(": not selected (sidebar says ").append(shown).append("), skipped");
                 continue;
             }
+            String control = controlRun(ctx);
             String jump = jumpRingRun(ctx);
+            String rejump = rejumpRun(ctx);
+            String square = squareRun(ctx);
             String edge = edgeRingRun(ctx);
-            summary.append("\n    ").append(ac).append(": jump ring ").append(jump).append("; edge ring ").append(edge);
+            summary.append("\n    ").append(ac).append(": control (no rings) ").append(control).append("; jump ring ").append(jump).append("; re-jump ").append(rejump)
+                    .append("; square ").append(square)
+                    .append("; edge ring ").append(edge);
             ctx.runOnClient(mc -> mc.player.connection.sendCommand("heal"));
             ctx.waitTicks(20);
         }
         ctx.runOnClient(mc -> mc.player.connection.sendCommand("anticheat Vanilla"));
-        ctx.waitTicks(20);
+        // Switching relogs you through the proxy: be back in the world before leaving, so the disconnect is a clean one.
+        ctx.waitTicks(40);
+        ctx.waitFor(mc -> mc.level != null && mc.player != null, 1200);
+        ctx.waitTicks(40);
         ctx.runOnClient(mc -> {
             FlawzerConfig.INSTANCE.rings.clear();
             FlawzerConfig.INSTANCE.jumpRings = false;
         });
         log("ring results:" + summary);
+    }
+
+    /** Picks {@code ac} with /anticheat and waits to be back in a world; false if the sidebar does not show it. */
+    private static boolean selectAnticheat(ClientGameTestContext ctx, String ac, StringBuilder summary) {
+        // The server allows one command every few seconds: wait first, and once more if it still says to wait.
+        ctx.waitTicks(100);
+        chat.clear();
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("anticheat " + ac));
+        ctx.waitTicks(40);
+        if (String.join(" ", chat).contains("Please wait")) {
+            ctx.waitTicks(200);
+            chat.clear();
+            ctx.runOnClient(mc -> mc.player.connection.sendCommand("anticheat " + ac));
+            ctx.waitTicks(40);
+        }
+        ctx.waitFor(mc -> mc.level != null && mc.player != null, 1200);
+        ctx.waitTicks(40);
+        String shown = sidebarAnticheat(ctx);
+        log("== " + ac + ": /anticheat answered " + String.join(" / ", chat) + "; sidebar says " + shown);
+        if (!shown.toLowerCase(Locale.ROOT).contains(ac.toLowerCase(Locale.ROOT))) {
+            summary.append("\n    ").append(ac).append(": not selected (sidebar says ").append(shown).append("), skipped");
+            return false;
+        }
+        return true;
+    }
+
+    /**
+     * Route recorder, live, under each anticheat, with the Packet Safety HUD on: a control sprint with no rings, then
+     * a hand jump recorded and replayed (longjump warp), then an edge jump recorded and replayed (fall-5 ledge). The
+     * recorder only reads; the replays are ordinary jump and edge rings. No /fs command is sent: the recorder and the
+     * sets are driven directly, so nothing of FSM's reaches the server's chat.
+     */
+    private static void record(ClientGameTestContext ctx) {
+        StringBuilder summary = new StringBuilder();
+        for (String ac : ANTICHEATS) {
+            if (!selectAnticheat(ctx, ac, summary)) {
+                continue;
+            }
+            ctx.runOnClient(mc -> FlawzerConfig.INSTANCE.packetHud = true);
+            int[] before = ctx.computeOnClient(mc -> dev.flawzer.addons.feature.visuals.PacketHud.zeroTickCounts());
+            String control = controlRun(ctx);
+            String jump = recordJumpRun(ctx);
+            String edge = recordEdgeRun(ctx);
+            int[] after = ctx.computeOnClient(mc -> dev.flawzer.addons.feature.visuals.PacketHud.zeroTickCounts());
+            summary.append("\n    ").append(ac).append(": control (no rings) ").append(control)
+                    .append("\n        recorded jump: ").append(jump)
+                    .append("\n        recorded edge: ").append(edge)
+                    .append("\n        Packet Safety HUD: ").append(after[0] - before[0]).append(" 0-tick swap(s)");
+            ctx.runOnClient(mc -> mc.player.connection.sendCommand("heal"));
+            ctx.waitTicks(20);
+        }
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("anticheat Vanilla"));
+        // Switching relogs you through the proxy: be back in the world before leaving, so the disconnect is a clean one.
+        ctx.waitTicks(40);
+        ctx.waitFor(mc -> mc.level != null && mc.player != null, 1200);
+        ctx.waitTicks(40);
+        ctx.runOnClient(mc -> {
+            resetSets();
+            FlawzerConfig.INSTANCE.jumpRings = false;
+            FlawzerConfig.INSTANCE.packetHud = false;
+        });
+        log("record results:" + summary);
+    }
+
+    private static void resetSets() {
+        FlawzerConfig c = FlawzerConfig.INSTANCE;
+        dev.flawzer.addons.feature.RouteRecorder.stop();
+        c.rings.clear();
+        c.ringSets.clear();
+        c.ringSets.add("main");
+        c.ringSetsOff.clear();
+        c.ringSet = "main";
+        c.ringSetsOn = true;
+        c.recordRingSize = 1.0;
+    }
+
+    private static String setRings(ClientGameTestContext ctx, String set) {
+        return ctx.computeOnClient(mc -> {
+            StringBuilder out = new StringBuilder();
+            for (var r : FlawzerConfig.INSTANCE.rings) {
+                if (r.set.equals(set)) {
+                    out.append(r.type).append(' ');
+                }
+            }
+            return out.toString().trim();
+        });
+    }
+
+    /**
+     * Longjump warp, facing north. Record: sprint and jump by hand 3 blocks in. Replay with only the recorded set on and
+     * nothing pressed: it should jump at the same spot.
+     */
+    private static String recordJumpRun(ClientGameTestContext ctx) {
+        ctx.waitTicks(100);
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("warp longjump"));
+        ctx.waitTicks(40);
+        turnTo(ctx, 180f);
+        double[] start = ctx.computeOnClient(mc -> new double[]{mc.player.getX(), mc.player.getY(), mc.player.getZ()});
+        ctx.runOnClient(mc -> {
+            resetSets();
+            FlawzerConfig c = FlawzerConfig.INSTANCE;
+            c.jumpRings = true;
+            c.edgeRings = false;
+            c.autoBonzo = false;
+            c.showRings = true;
+            dev.flawzer.addons.feature.RouteRecorder.start("livejump", mc.player);
+        });
+        Run recorded = move(ctx, true, 60, 3.0, at -> at[2] < start[2] - 10.0);
+        ctx.runOnClient(mc -> dev.flawzer.addons.feature.RouteRecorder.stop());
+        String rings = setRings(ctx, "livejump");
+
+        ctx.waitTicks(100);
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("warp longjump"));
+        ctx.waitTicks(40);
+        turnTo(ctx, 180f);
+        ctx.runOnClient(mc -> dev.flawzer.addons.feature.RingSets.useOnly("livejump"));
+        Run replay = sprint(ctx, 60, at -> at[2] < start[2] - 10.0);
+        ctx.runOnClient(mc -> resetSets());
+        String result = String.format(Locale.ROOT, "recorded [%s]; hand jump %.1f blocks in, %d setback(s)%s; replay %d jump(s),"
+                + " first %.1f blocks in, %d setback(s)%s", rings, recorded.firstJumpAt, recorded.setbacks, recorded.messages,
+                replay.jumps, replay.firstJumpAt, replay.setbacks, replay.messages);
+        log("   recorded jump: " + result);
+        return result;
+    }
+
+    /**
+     * fall-5 ledge. Record: an edge ring in "main" jumps you at the ledge. Replay with only the recorded set on: the
+     * recorded edge ring should jump you at the ledge.
+     */
+    private static String recordEdgeRun(ClientGameTestContext ctx) {
+        ctx.waitTicks(100);
+        double[] ledge = faceLedge(ctx);
+        if (ledge == null) {
+            log("   recorded edge: no ledge within 12 blocks of the fall-5 warp");
+            return "no ledge found at fall-5";
+        }
+        double[] start = ctx.computeOnClient(mc -> new double[]{mc.player.getX(), mc.player.getY(), mc.player.getZ()});
+        ctx.runOnClient(mc -> {
+            resetSets();
+            FlawzerConfig c = FlawzerConfig.INSTANCE;
+            c.rings.add(dev.flawzer.addons.feature.JumpRings.Ring.edge(start[0], start[1], start[2], 1.5));
+            c.jumpRings = false;
+            c.edgeRings = true;
+            c.edgeDistance = 0.0;
+            c.edgeLastTick = true;
+            c.showRings = true;
+            dev.flawzer.addons.feature.RouteRecorder.start("liveedge", mc.player);
+        });
+        Run recorded = sprint(ctx, 80, at -> at[1] < start[1] - 3.0 && at[3] > 0);
+        ctx.runOnClient(mc -> dev.flawzer.addons.feature.RouteRecorder.stop());
+        String rings = setRings(ctx, "liveedge");
+
+        ctx.waitTicks(100);
+        if (faceLedge(ctx) == null) {
+            ctx.runOnClient(mc -> resetSets());
+            return "recorded [" + rings + "]; no ledge on the way back";
+        }
+        ctx.runOnClient(mc -> dev.flawzer.addons.feature.RingSets.useOnly("liveedge"));
+        Run replay = sprint(ctx, 80, at -> at[1] < start[1] - 3.0 && at[3] > 0);
+        ctx.runOnClient(mc -> resetSets());
+        String result = String.format(Locale.ROOT, "recorded [%s] (edge ring in main jumped %d time(s), %d setback(s)%s);"
+                + " replay %s, %d setback(s)%s", rings, recorded.jumps, recorded.setbacks, recorded.messages,
+                replay.jumps > 0 ? "jumped at the ledge" : "did NOT jump (walked off)", replay.setbacks, replay.messages);
+        log("   recorded edge: " + result);
+        return result;
+    }
+
+    /** fall-5 warp, turned to the nearest ledge (a drop of 2+ blocks within 12 blocks): its {yaw, distance}, or null. */
+    private static double[] faceLedge(ClientGameTestContext ctx) {
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("warp fall-5"));
+        ctx.waitTicks(40);
+        double[] edge = ctx.computeOnClient(mc -> {
+            int[][] steps = {{0, 1}, {-1, 0}, {0, -1}, {1, 0}};
+            float[] yaws = {0f, 90f, 180f, 270f};
+            net.minecraft.core.BlockPos feet = mc.player.blockPosition();
+            double[] best = {-1, 99};
+            for (int d = 0; d < 4; d++) {
+                for (int i = 1; i <= 12; i++) {
+                    net.minecraft.core.BlockPos at = feet.offset(steps[d][0] * i, 0, steps[d][1] * i);
+                    if (solid(mc, at) || solid(mc, at.above())) {
+                        break;
+                    }
+                    if (!solid(mc, at.below()) && !solid(mc, at.below(2))) {
+                        if (i < best[1]) {
+                            best = new double[]{yaws[d], i};
+                        }
+                        break;
+                    }
+                }
+            }
+            return best;
+        });
+        if (edge[0] < 0) {
+            return null;
+        }
+        turnTo(ctx, (float) edge[0]);
+        return edge;
     }
 
     /** The anticheat the server's sidebar names right now. */
@@ -276,6 +488,28 @@ public class FlawzerLiveTests implements FabricClientGameTest {
         });
     }
 
+    /** Control: the same sprint on the longjump warp with every ring feature off and no rings at all. */
+    private static String controlRun(ClientGameTestContext ctx) {
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("warp longjump"));
+        ctx.waitTicks(40);
+        turnTo(ctx, 180f);
+        double[] start = ctx.computeOnClient(mc -> new double[]{mc.player.getX(), mc.player.getY(), mc.player.getZ()});
+        ctx.runOnClient(mc -> {
+            FlawzerConfig c = FlawzerConfig.INSTANCE;
+            c.rings.clear();
+            c.jumpRings = false;
+            c.edgeRings = false;
+            c.autoBonzo = false;
+        });
+        Run run = sprint(ctx, 60, at -> at[2] < start[2] - 12.0);
+        double went = ctx.computeOnClient(mc -> Math.hypot(mc.player.getX() - start[0], mc.player.getZ() - start[2]));
+        String result = String.format(Locale.ROOT, "%d jump(s), got %.1f blocks, %d setback(s)%s", run.jumps, went,
+                run.setbacks, run.messages);
+        log("   control (no rings): " + result);
+        ctx.waitTicks(60);
+        return result;
+    }
+
     /** Longjump warp: face north, a jump ring 3 blocks ahead (radius 2), sprint 12 blocks. */
     private static String jumpRingRun(ClientGameTestContext ctx) {
         ctx.runOnClient(mc -> mc.player.connection.sendCommand("warp longjump"));
@@ -295,6 +529,92 @@ public class FlawzerLiveTests implements FabricClientGameTest {
         String result = String.format(Locale.ROOT, "%d jump(s), first %.1f blocks past the start (ring edge at 5.0), %d setback(s)%s",
                 run.jumps, run.firstJumpAt, run.setbacks, run.messages);
         log("   jump ring: " + result);
+        return result;
+    }
+
+    /**
+     * Longjump warp, facing north: a long jump ring over the flat floor ahead (as long as the floor allows, up to 12
+     * blocks), Re-jump delay 10, walked through without sprinting. Each landing inside it jumps you again, no sooner than
+     * 10 ticks after the last jump.
+     */
+    private static String rejumpRun(ClientGameTestContext ctx) {
+        // One command every few seconds on this server.
+        ctx.waitTicks(100);
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("warp longjump"));
+        ctx.waitTicks(40);
+        turnTo(ctx, 180f);
+        double[] start = ctx.computeOnClient(mc -> new double[]{mc.player.getX(), mc.player.getY(), mc.player.getZ()});
+        // Flat floor ahead: solid underfoot at the same level, two blocks of air above, for how many blocks north.
+        int flat = ctx.computeOnClient(mc -> {
+            net.minecraft.core.BlockPos feet = mc.player.blockPosition();
+            int n = 0;
+            for (int i = 1; i <= 14; i++) {
+                net.minecraft.core.BlockPos at = feet.offset(0, 0, -i);
+                if (solid(mc, at) || solid(mc, at.above()) || !solid(mc, at.below())) {
+                    break;
+                }
+                n = i;
+            }
+            return n;
+        });
+        if (flat < 7) {
+            log("   re-jump: only " + flat + " flat block(s) north of the longjump warp, skipped");
+            return "skipped (only " + flat + " flat blocks ahead)";
+        }
+        double radius = Math.min(6.0, (flat - 2) / 2.0);
+        double centre = start[2] - 1.0 - radius;
+        ctx.runOnClient(mc -> {
+            FlawzerConfig c = FlawzerConfig.INSTANCE;
+            c.rings.clear();
+            c.rings.add(new dev.flawzer.addons.feature.JumpRings.Ring(start[0], start[1], centre, radius));
+            c.jumpRings = true;
+            c.edgeRings = false;
+            c.jumpRejumpDelay = 10;
+            c.showRings = true;
+        });
+        Run run = move(ctx, false, 120, at -> at[2] < start[2] - flat + 0.5 || at[1] < start[1] - 1.0);
+        ctx.runOnClient(mc -> {
+            FlawzerConfig.INSTANCE.rings.clear();
+            FlawzerConfig.INSTANCE.jumpRejumpDelay = 5;
+        });
+        int minGap = Integer.MAX_VALUE;
+        for (int i = 1; i < run.jumpTicks.size(); i++) {
+            minGap = Math.min(minGap, run.jumpTicks.get(i) - run.jumpTicks.get(i - 1));
+        }
+        String result = String.format(Locale.ROOT, "%d jump(s) in a %.0f-block ring (delay 10), ticks %s, fewest apart %s, %d setback(s)%s",
+                run.jumps, radius * 2, run.jumpTicks, run.jumpTicks.size() > 1 ? String.valueOf(minGap) : "-", run.setbacks, run.messages);
+        log("   re-jump: " + result);
+        return result;
+    }
+
+    /**
+     * Longjump warp, facing north: a square jump ring (radius 2) whose centre is 1.9 blocks to the side of the path and
+     * 4 blocks ahead, so only a square reaches the path, from 2 blocks ahead. Sprint 10 blocks.
+     */
+    private static String squareRun(ClientGameTestContext ctx) {
+        ctx.waitTicks(100);
+        ctx.runOnClient(mc -> mc.player.connection.sendCommand("warp longjump"));
+        ctx.waitTicks(40);
+        turnTo(ctx, 180f);
+        double[] start = ctx.computeOnClient(mc -> new double[]{mc.player.getX(), mc.player.getY(), mc.player.getZ()});
+        ctx.runOnClient(mc -> {
+            FlawzerConfig c = FlawzerConfig.INSTANCE;
+            c.rings.clear();
+            c.rings.add(new dev.flawzer.addons.feature.JumpRings.Ring(start[0] + 1.9, start[1], start[2] - 4.0, 2.0));
+            c.jumpRings = true;
+            c.edgeRings = false;
+            c.squareJumpRings = true;
+            c.showRings = true;
+        });
+        Run run = sprint(ctx, 60, at -> at[2] < start[2] - 10.0);
+        ctx.runOnClient(mc -> {
+            FlawzerConfig.INSTANCE.rings.clear();
+            FlawzerConfig.INSTANCE.squareJumpRings = false;
+        });
+        String result = String.format(Locale.ROOT, "%d jump(s), first %.1f blocks past the start (square side at 2.0;"
+                + " a circle would only reach the path at 3.4-4.6), %d setback(s)%s", run.jumps, run.firstJumpAt,
+                run.setbacks, run.messages);
+        log("   square ring: " + result);
         return result;
     }
 
@@ -349,19 +669,34 @@ public class FlawzerLiveTests implements FabricClientGameTest {
         return result;
     }
 
-    private record Run(int jumps, double firstJumpAt, int setbacks, String messages) {
+    private record Run(int jumps, double firstJumpAt, int setbacks, String messages, List<Integer> jumpTicks) {
+    }
+
+    private static Run sprint(ClientGameTestContext ctx, int maxTicks, java.util.function.Predicate<double[]> done) {
+        return move(ctx, true, maxTicks, -1, done);
+    }
+
+    private static Run move(ClientGameTestContext ctx, boolean sprinting, int maxTicks,
+                            java.util.function.Predicate<double[]> done) {
+        return move(ctx, sprinting, maxTicks, -1, done);
     }
 
     /**
      * Hold forward and sprint until {@code done} says so (given {x, y, z, onGround}) or {@code maxTicks} pass; count
      * the jumps (leaving the ground going up), the setbacks (the server moving you), and keep every server message.
      */
-    private static Run sprint(ClientGameTestContext ctx, int maxTicks, java.util.function.Predicate<double[]> done) {
+    /** As above; {@code jumpAt} at least 0: press jump (held one tick) once, that many blocks from the start. */
+    private static Run move(ClientGameTestContext ctx, boolean sprinting, int maxTicks, double jumpAt,
+                            java.util.function.Predicate<double[]> done) {
         chat.clear();
+        boolean pressed = false;
         ctx.runOnClient(mc -> dev.testkit.harness.PacketTrace.start());
         double[] start = ctx.computeOnClient(mc -> new double[]{mc.player.getX(), mc.player.getY(), mc.player.getZ()});
         ctx.getInput().holdKey(o -> o.keyUp);
-        ctx.getInput().holdKey(o -> o.keySprint);
+        if (sprinting) {
+            ctx.getInput().holdKey(o -> o.keySprint);
+        }
+        List<Integer> jumpTicks = new java.util.ArrayList<>();
         int jumps = 0;
         double firstJumpAt = -1;
         boolean wasOnGround = true;
@@ -372,6 +707,7 @@ public class FlawzerLiveTests implements FabricClientGameTest {
             boolean onGround = at[3] > 0;
             if (wasOnGround && !onGround && at[4] > 0) {
                 jumps++;
+                jumpTicks.add(t);
                 if (firstJumpAt < 0) {
                     firstJumpAt = Math.hypot(at[0] - start[0], at[2] - start[2]);
                 }
@@ -380,8 +716,27 @@ public class FlawzerLiveTests implements FabricClientGameTest {
             if (done.test(at)) {
                 break;
             }
+            if (jumpAt >= 0 && !pressed && onGround && Math.hypot(at[0] - start[0], at[2] - start[2]) >= jumpAt) {
+                // Held for one tick, the way a tap of the space bar is.
+                ctx.getInput().holdKey(o -> o.keyJump);
+                ctx.waitTick();
+                ctx.getInput().releaseKey(o -> o.keyJump);
+                pressed = true;
+                double[] j = ctx.computeOnClient(mc -> new double[]{mc.player.getX(), mc.player.getY(), mc.player.getZ(),
+                        mc.player.onGround() ? 1 : 0, mc.player.getDeltaMovement().y});
+                if (j[3] == 0 && j[4] > 0) {
+                    jumps++;
+                    jumpTicks.add(t + 1);
+                    if (firstJumpAt < 0) {
+                        firstJumpAt = Math.hypot(j[0] - start[0], j[2] - start[2]);
+                    }
+                }
+                wasOnGround = j[3] > 0;
+            }
         }
-        ctx.getInput().releaseKey(o -> o.keySprint);
+        if (sprinting) {
+            ctx.getInput().releaseKey(o -> o.keySprint);
+        }
         ctx.getInput().releaseKey(o -> o.keyUp);
         ctx.waitTicks(30);
         ctx.runOnClient(mc -> dev.testkit.harness.PacketTrace.stop());
@@ -393,7 +748,7 @@ public class FlawzerLiveTests implements FabricClientGameTest {
                 messages.append("\n        server: ").append(line);
             }
         }
-        return new Run(jumps, firstJumpAt, setbacks, messages.toString());
+        return new Run(jumps, firstJumpAt, setbacks, messages.toString(), jumpTicks);
     }
 
     /** Turn to {@code yaw} over 10 ticks, eased, the way a mouse turn looks (no snap for an anticheat to judge). */
@@ -415,11 +770,11 @@ public class FlawzerLiveTests implements FabricClientGameTest {
 
     /** The open screen: a menu's title and the items in its own slots (not your inventory), or what screen it is. */
     private static String describeScreen(net.minecraft.client.Minecraft mc) {
-        if (mc.screen == null) {
+        if (mc.gui.screen() == null) {
             return "none";
         }
-        if (!(mc.screen instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> menu)) {
-            return mc.screen.getClass().getSimpleName() + " \"" + mc.screen.getTitle().getString() + "\"";
+        if (!(mc.gui.screen() instanceof net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> menu)) {
+            return mc.gui.screen().getClass().getSimpleName() + " \"" + mc.gui.screen().getTitle().getString() + "\"";
         }
         StringBuilder out = new StringBuilder("menu \"" + ChatFormatting.stripFormatting(menu.getTitle().getString()) + "\":");
         for (var slot : menu.getMenu().slots) {
@@ -465,7 +820,7 @@ public class FlawzerLiveTests implements FabricClientGameTest {
             String failed = null;
             try {
                 ctx.waitFor(mc -> (mc.player != null && mc.level != null) || Disconnects.last() != null
-                        || mc.screen instanceof net.minecraft.client.gui.screens.DisconnectedScreen, 900);
+                        || mc.gui.screen() instanceof net.minecraft.client.gui.screens.DisconnectedScreen, 900);
             } catch (AssertionError timedOut) {
                 failed = "no answer within 45 s";
             }
@@ -477,7 +832,7 @@ public class FlawzerLiveTests implements FabricClientGameTest {
                 failed = Disconnects.last();
             }
             if (failed == null && onDisconnectedScreen(ctx)) {
-                failed = ctx.computeOnClient(mc -> mc.screen.getNarrationMessage().getString());
+                failed = ctx.computeOnClient(mc -> mc.gui.screen().getNarrationMessage().getString());
             }
             if (failed == null) {
                 break;
@@ -486,7 +841,7 @@ public class FlawzerLiveTests implements FabricClientGameTest {
                     + (failed.contains("Pipeline has no outbound protocol configured") ? " (vanilla keep-alive race)" : ""));
             // Cancel whatever is left of it, the way the Cancel button does, and go back to the title screen.
             ctx.runOnClient(mc -> {
-                if (mc.screen instanceof ConnectScreen connecting) {
+                if (mc.gui.screen() instanceof ConnectScreen connecting) {
                     connecting.onClose();
                 }
             });
@@ -503,7 +858,7 @@ public class FlawzerLiveTests implements FabricClientGameTest {
     }
 
     private static boolean onDisconnectedScreen(ClientGameTestContext ctx) {
-        return ctx.computeOnClient(mc -> mc.screen instanceof net.minecraft.client.gui.screens.DisconnectedScreen);
+        return ctx.computeOnClient(mc -> mc.gui.screen() instanceof net.minecraft.client.gui.screens.DisconnectedScreen);
     }
 
     static void disconnect(ClientGameTestContext ctx) {

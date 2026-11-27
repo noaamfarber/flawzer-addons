@@ -31,7 +31,8 @@ import net.minecraft.world.phys.Vec3;
  * at least 2 x 2, during a dungeon's clear only), and blocks you mark with {@code /fs boom add}.
  *
  * <p>No 0-tick swaps. If the TNT is not in your hand and Auto swap is on: swap to it, left-click with it Swap delay
- * ticks later (1 at the least), and (with Swap back on) swap back the tick after that; with Swap back off the hand
+ * ticks later (1 at the least), and (with Swap back on) swap back Swap back delay ticks after that (1 at the least,
+ * and not if you changed slot yourself meanwhile); with Swap back off the hand
  * stays on the TNT. With Auto swap off it never touches your hotbar and only fires while you hold the TNT. The
  * left-click is vanilla's own (one click handed to the attack key), so it hits whatever the crosshair is on, exactly
  * as your mouse would. One boom per look: after it fires, it waits for the crosshair to leave every target, and a
@@ -47,6 +48,7 @@ public final class Superboom {
     /** What the crosshair is on. */
     enum Target { NONE, GATE, CRACKED_WALL, MARKED }
     private static final int MARK_COLOR = 0xFFFF5555;
+    private static final int MARK_OFF_COLOR = 0xFF888888;
 
     /** A P3 gate: the block that shows whether it stands, and its wall. */
     private record Gate(BlockPos marker, AABB wall) {
@@ -63,6 +65,8 @@ public final class Superboom {
         public int x;
         public int y;
         public int z;
+        /** Off: kept in the list and drawn grey, but never fired at (/fs boom toggle). */
+        public boolean enabled = true;
 
         public Spot() {
         }
@@ -82,6 +86,8 @@ public final class Superboom {
 
     private static Stage stage = Stage.IDLE;
     private static int savedSlot;
+    /** The TNT's slot after our swap: if you leave it yourself, there is nothing to swap back. */
+    private static int tntSlot;
     private static long swapTick;
     private static long useTick;
     /** False after a boom until the crosshair has left every target. */
@@ -132,6 +138,8 @@ public final class Superboom {
                     return;
                 }
                 savedSlot = p.getInventory().getSelectedSlot();
+                tntSlot = slot;
+                dev.flawzer.addons.util.FsmActions.mark();
                 p.getInventory().setSelectedSlot(slot);
                 swapTick = now;
                 useTick = -1;
@@ -152,10 +160,16 @@ public final class Superboom {
                 stage = FlawzerConfig.INSTANCE.superboomSwapBack ? Stage.RESTORE : Stage.IDLE;
             }
             case RESTORE -> {
-                // Never in the tick of the left-click: the old slot comes back from the next tick on.
-                if (now <= Math.max(swapTick, useTick)) {
+                if (p.getInventory().getSelectedSlot() != tntSlot) {
+                    // You changed slot yourself: yours now, nothing to swap back.
+                    stage = Stage.IDLE;
                     return;
                 }
+                // Never in the tick of the left-click: Swap back delay ticks after it (1 at the least).
+                if (now < Math.max(swapTick, useTick) + Math.max(1, FlawzerConfig.INSTANCE.superboomSwapBackDelay)) {
+                    return;
+                }
+                dev.flawzer.addons.util.FsmActions.mark();
                 p.getInventory().setSelectedSlot(savedSlot);
                 stage = Stage.IDLE;
             }
@@ -188,8 +202,9 @@ public final class Superboom {
             return Target.CRACKED_WALL;
         }
         if (c.superboomMarked) {
+            // Only the marked block itself (Range is for gates and cracked walls), and only while it is on.
             for (Spot s : c.superboomBlocks) {
-                if (within(s.pos(), pos, range)) {
+                if (s.enabled && s.x == pos.getX() && s.y == pos.getY() && s.z == pos.getZ()) {
                     return Target.MARKED;
                 }
             }
@@ -240,11 +255,6 @@ public final class Superboom {
         return level.getBlockState(pos).is(Blocks.CRACKED_STONE_BRICKS);
     }
 
-    private static boolean within(BlockPos a, BlockPos b, int range) {
-        return Math.abs(a.getX() - b.getX()) <= range && Math.abs(a.getY() - b.getY()) <= range
-            && Math.abs(a.getZ() - b.getZ()) <= range;
-    }
-
     private static int findTnt(LocalPlayer p) {
         for (int i = 0; i < 9; i++) {
             if (DungeonBreaker.itemId(p.getInventory().getItem(i)).equals(ITEM_ID)) {
@@ -262,19 +272,20 @@ public final class Superboom {
         }
         for (Spot s : c.superboomBlocks) {
             if (mc.player.distanceToSqr(s.x + 0.5, s.y + 0.5, s.z + 0.5) <= 64 * 64) {
-                WorldBoxes.draw(new AABB(s.pos()).inflate(0.005), MARK_COLOR);
+                WorldBoxes.draw(new AABB(s.pos()).inflate(0.005), s.enabled ? MARK_COLOR : MARK_OFF_COLOR);
             }
         }
     }
 
     // ----------------------------------------------------------------------------------------------- commands
 
-    /** {@code boom add | remove | list | clear}, attached under /fs and /flawzer. */
+    /** {@code boom add | remove | toggle | list | clear}, attached under /fs. */
     public static LiteralArgumentBuilder<FabricClientCommandSource> boomCommand() {
         return Compat.literal("boom")
             .executes(ctx -> help(ctx.getSource()))
             .then(Compat.literal("add").executes(ctx -> add(ctx.getSource())))
             .then(Compat.literal("remove").executes(ctx -> remove(ctx.getSource())))
+            .then(Compat.literal("toggle").executes(ctx -> toggle(ctx.getSource())))
             .then(Compat.literal("list").executes(ctx -> list(ctx.getSource())))
             .then(Compat.literal("clear").executes(ctx -> clear(ctx.getSource())));
     }
@@ -283,6 +294,7 @@ public final class Superboom {
         msg(src, "Superboom marked blocks (" + FlawzerConfig.INSTANCE.superboomBlocks.size() + "):");
         msg(src, " /fs boom add §7- mark the block you look at");
         msg(src, " /fs boom remove §7- unmark the block you look at");
+        msg(src, " /fs boom toggle §7- turn the marked block you look at on or off (off: grey, never fired at)");
         msg(src, " /fs boom list | clear");
         return 1;
     }
@@ -318,11 +330,27 @@ public final class Superboom {
         return 1;
     }
 
+    private static int toggle(FabricClientCommandSource src) {
+        BlockPos pos = targeted(src);
+        if (pos == null) {
+            return 0;
+        }
+        Spot existing = find(pos);
+        if (existing == null) {
+            msg(src, "§c" + pos.toShortString() + " is not marked");
+            return 0;
+        }
+        existing.enabled = !existing.enabled;
+        FlawzerConfig.save();
+        msg(src, pos.toShortString() + " is now " + (existing.enabled ? "§aon" : "§7off"));
+        return 1;
+    }
+
     private static int list(FabricClientCommandSource src) {
         List<Spot> spots = FlawzerConfig.INSTANCE.superboomBlocks;
         msg(src, spots.size() + " marked block(s):");
         for (Spot s : spots) {
-            msg(src, String.format(Locale.ROOT, " %d %d %d", s.x, s.y, s.z));
+            msg(src, String.format(Locale.ROOT, " %d %d %d%s", s.x, s.y, s.z, s.enabled ? "" : " §7off"));
         }
         return 1;
     }
